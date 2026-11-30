@@ -12,10 +12,10 @@ import ssl
 from email.message import EmailMessage
 from typing import Any
 
-import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import net
 from ..config import get_settings
 from ..models import Notification, NotificationChannel
 from ..secrets_store import resolve_secret
@@ -84,7 +84,7 @@ def _deliver(db: Session, n: Notification) -> None:
     headers = {"Content-Type": "application/json", "User-Agent": "orrery-notifier"}
     if ch.type == "webhook" and secret:
         headers["Authorization"] = f"Bearer {secret}"
-    r = httpx.post(url, content=json.dumps(payload), headers=headers, timeout=10)
+    r = net.post(url, content=json.dumps(payload), headers=headers, timeout=10)
     r.raise_for_status()
 
 

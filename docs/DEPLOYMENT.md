@@ -84,6 +84,18 @@ helm install orrery deploy/helm/orrery \
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | — | email notifications |
 | `BOOTSTRAP_ENROLLMENT_TOKEN` | — | pre-provision a worker environment for containerised agents |
 
+## Corporate proxies
+
+Orrery honours `HTTP(S)_PROXY` / system proxy settings for **external** destinations (Slack, webhooks, S3,
+HTTP data sources). Traffic between its own components (agent ⇄ control plane, gateway ⇄ model runtimes,
+health checks) and to private-network hosts goes **direct**: loopback, RFC 1918 ranges, link-local,
+`localhost`, `*.local`, `*.internal`, `*.svc`, `*.cluster.local` and single-label service names such as
+`orrery-api`. Without that bypass, an authenticating proxy answers `407 Proxy Authentication Required` to
+calls that should never leave the machine. The test suite runs behind a proxy that rejects everything with
+`407`, so this behaviour is covered on every commit.
+
+If a public control-plane hostname must also bypass the proxy, add it to `NO_PROXY`.
+
 ## Operations
 
 - **Backups:** PostgreSQL (PITR recommended: RPO 15 min target) and the artifact bucket (versioning on).

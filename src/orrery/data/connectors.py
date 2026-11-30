@@ -213,10 +213,10 @@ class HTTPConnector(Connector):
     """Pull a CSV/JSON/Parquet file from an HTTP(S) endpoint (e.g. an upstream pipeline export)."""
 
     def _fetch(self) -> bytes:
-        import httpx
+        from .. import net
 
         headers = {"Authorization": f"Bearer {self.secret}"} if self.secret else {}
-        r = httpx.get(self.config["url"], headers=headers, timeout=60, follow_redirects=True)
+        r = net.get(self.config["url"], headers=headers, timeout=60, follow_redirects=True)
         r.raise_for_status()
         return r.content
 

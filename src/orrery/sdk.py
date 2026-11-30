@@ -26,6 +26,8 @@ from typing import Any
 
 import httpx
 
+from . import net
+
 
 class OrreryError(Exception):
     def __init__(self, status: int, code: str, message: str, details: Any = None, request_id: str | None = None):
@@ -55,7 +57,7 @@ class Client:
                  verify: bool | str = True):
         self.endpoint = endpoint.rstrip("/")
         self.retries = retries
-        self.http = httpx.Client(base_url=self.endpoint, timeout=timeout, verify=verify,
+        self.http = net.client(self.endpoint, timeout=timeout, verify=verify,
                                  headers={"User-Agent": "orrery-sdk/0.1"})
         self._token = api_key or token
         if username and password and not self._token:

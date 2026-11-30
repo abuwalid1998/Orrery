@@ -19,6 +19,8 @@ from typing import Any
 
 import httpx
 
+from .. import net
+
 
 def kill_tree(pid: int, timeout: float = 5.0) -> None:
     """Terminate a process and all of its children, then force-kill stragglers (cross-platform)."""
@@ -75,7 +77,7 @@ class Adapter(ABC):
             if inst is not None and adapter is not None and not adapter.alive(inst):
                 raise RuntimeError(f"runtime exited before becoming ready ({last}); see {inst.get('log')}")
             try:
-                r = httpx.get(f"{url}/health/ready", timeout=2)
+                r = net.get(f"{url}/health/ready", timeout=2)
                 if r.status_code == 200:
                     return
                 last = r.text[:300]

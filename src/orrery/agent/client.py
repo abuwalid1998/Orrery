@@ -5,16 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import httpx
-
-from .. import __version__
+from .. import __version__, net
 
 
 class ControlPlaneClient:
     def __init__(self, base_url: str, token: str | None = None, verify: bool | str = True, timeout: float = 30.0):
         self.base_url = base_url.rstrip("/")
         self.token = token
-        self.http = httpx.Client(base_url=self.base_url, timeout=timeout, verify=verify,
+        self.http = net.client(self.base_url, timeout=timeout, verify=verify,
                                  headers={"User-Agent": f"orrery-agent/{__version__}"})
 
     def _h(self) -> dict[str, str]:

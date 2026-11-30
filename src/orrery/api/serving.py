@@ -7,14 +7,13 @@ import random
 import string
 from typing import Any
 
-import httpx
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import audit, net
 from ..config import get_settings
 from ..db import get_db
 from ..deploy import manifests
@@ -431,7 +430,7 @@ def _call(dep: Deployment, payload: dict[str, Any]) -> tuple[int, dict[str, Any]
     inst = pick_instance(dep)
     if inst is None:
         return 503, {"error": {"code": "unavailable", "message": "no healthy replica"}}, 0.0
-    r = httpx.post(f"{inst['url']}/v1/predict", json=payload, timeout=(dep.serving or {}).get("timeout_s", 30))
+    r = net.post(f"{inst['url']}/v1/predict", json=payload, timeout=(dep.serving or {}).get("timeout_s", 30))
     return r.status_code, r.json(), r.elapsed.total_seconds() * 1000
 
 

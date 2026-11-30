@@ -31,6 +31,7 @@ from prometheus_client import Counter, Histogram
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import net
 from .api.common import resolve_principal
 from .config import get_settings
 from .db import get_db, session_scope
@@ -43,7 +44,6 @@ REQS = Counter("orrery_inference_requests_total", "Inference requests through th
 LAT = Histogram("orrery_inference_latency_seconds", "Gateway end-to-end latency", ["deployment"],
                 buckets=(0.002, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10))
 SHADOW_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="orrery-shadow")
-_http = httpx.Client(timeout=30, limits=httpx.Limits(max_connections=200, max_keepalive_connections=50))
 _rr = defaultdict(itertools.count)
 _validators: dict[str, jsonschema.Draft202012Validator] = {}
 _rate: dict[str, list[float]] = defaultdict(list)
@@ -142,7 +142,7 @@ def _mirror(st_id: str, shadow_dep_id: str, body: dict[str, Any], request_id: st
             status, out, err = 503, None, "no healthy shadow replica"
             if inst is not None:
                 try:
-                    r = _http.post(f"{inst['url']}/v1/predict", json=payload,
+                    r = net.post(f"{inst['url']}/v1/predict", json=payload,
                                    timeout=(shadow.serving or {}).get("timeout_s", 30))
                     status = r.status_code
                     data = r.json()
@@ -196,7 +196,7 @@ def route_prediction(db: Session, dep: Deployment, body: dict[str, Any], actor_r
             break
         tried.add(inst["url"])
         try:
-            r = _http.post(f"{inst['url']}/v1/predict", json={"inputs": body["inputs"], "request_id": request_id},
+            r = net.post(f"{inst['url']}/v1/predict", json={"inputs": body["inputs"], "request_id": request_id},
                            timeout=float((dep.serving or {}).get("timeout_s", 30)) + 1)
             status, data = r.status_code, r.json()
             break

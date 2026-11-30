@@ -28,7 +28,7 @@ from typing import Any
 
 import httpx
 
-from .. import __version__
+from .. import __version__, net
 from ..ml.package import pack, read_manifest, unpack
 from ..storage import sha256_file
 from .adapters import Adapter, detect_capabilities, kill_tree, make_adapter
@@ -155,7 +155,7 @@ class Agent:
                 healthy = False
                 if alive and inst.get("url") and not inst.get("managed"):
                     try:
-                        healthy = httpx.get(f"{inst['url']}/health/ready", timeout=1.5).status_code == 200
+                        healthy = net.get(f"{inst['url']}/health/ready", timeout=1.5).status_code == 200
                     except httpx.HTTPError:
                         healthy = False
                 elif alive:
@@ -459,7 +459,7 @@ class Agent:
     def _smoke(self, url: str, example: dict[str, Any] | None) -> None:
         if not example:
             return
-        r = httpx.post(f"{url}/v1/predict", json={"inputs": example, "request_id": "orrery-smoke"}, timeout=30)
+        r = net.post(f"{url}/v1/predict", json={"inputs": example, "request_id": "orrery-smoke"}, timeout=30)
         if r.status_code != 200:
             raise RuntimeError(f"smoke test failed with HTTP {r.status_code}: {r.text[:300]}")
 

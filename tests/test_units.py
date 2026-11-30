@@ -150,3 +150,36 @@ def test_kill_tree_terminates_child_processes():
     kill_tree(p.pid, timeout=5)
     p.wait(timeout=10)
     assert all(not k.is_running() or k.status() == psutil.STATUS_ZOMBIE for k in kids)
+
+
+def test_local_hosts_bypass_proxy_but_external_hosts_do_not(hostile_proxy):
+    import http.server
+    import threading
+
+    import httpx
+
+    from orrery import net
+
+    assert all(net.is_local(h) for h in ["127.0.0.1", "localhost", "::1", "10.2.3.4", "192.168.1.9", "172.20.0.5",
+                                         "orrery-api", "svc.ns.svc.cluster.local", "host.internal"])
+    assert not any(net.is_local(h) for h in ["hooks.slack.com", "8.8.8.8", "s3.amazonaws.com"])
+
+    class Ok(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ok)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    try:
+        assert httpx.Client().get(url).status_code == 407  # a naive client is hijacked by the proxy…
+        assert net.get(url).text == "ok"                     # …Orrery's routing goes direct
+        assert net.client(url).get(url).text == "ok"
+    finally:
+        srv.shutdown()

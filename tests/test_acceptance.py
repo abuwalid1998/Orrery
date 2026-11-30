@@ -4,9 +4,9 @@ import io
 import threading
 import time
 
-import httpx
 import pytest
 
+from orrery import net
 from orrery.sdk import OrreryError
 
 S: dict = {}
@@ -104,9 +104,9 @@ def test_at07_deploy_locally_and_call_rest(client):
     assert res.outputs["prediction"] in ("yes", "no") and res.model_version == "1"
     assert set(res.outputs["probabilities"]) == {"yes", "no"}
     S["key"] = key
-    r = httpx.post(f"{client.endpoint}/inference/v1/deployments/credit-api/predict", json={"inputs": {"age": 1}})
+    r = net.post(f"{client.endpoint}/inference/v1/deployments/credit-api/predict", json={"inputs": {"age": 1}})
     assert r.status_code == 401  # endpoint authentication
-    spec = httpx.get(f"{client.endpoint}/inference/v1/deployments/credit-api/openapi.json").json()
+    spec = net.get(f"{client.endpoint}/inference/v1/deployments/credit-api/openapi.json").json()
     assert spec["openapi"].startswith("3.") and "PredictRequest" in spec["components"]["schemas"]
     kit = client._json("GET", f"/api/v1/deployments/{S['dep']}/integration")
     assert {"curl", "python", "javascript", "typescript", "java"} <= set(kit["snippets"])
@@ -273,7 +273,7 @@ def test_pipeline_produces_versioned_lineage(client):
 
 def test_batch_inference_and_reports(client):
     csv = "age,income,segment\n30,1000.0,a\n60,90000.0,b\n"
-    r = httpx.post(f"{client.endpoint}/inference/v1/deployments/credit-api/batch",
+    r = net.post(f"{client.endpoint}/inference/v1/deployments/credit-api/batch",
                    headers={"Authorization": f"Bearer {S['key']}"}, files={"file": ("in.csv", io.BytesIO(csv.encode()))})
     assert r.status_code == 200 and r.text.splitlines()[0].endswith("prediction,score")
     rep = client._json("GET", "/api/v1/reports/deployment-operations", params={"project_id": S["project"]})

@@ -10,8 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-import httpx
-
+from .. import net
 from ..ml.package import unpack
 from ..storage import sha256_file
 
@@ -22,7 +21,7 @@ def main() -> int:
     dest = Path(os.environ.get("ORRERY_MODEL_DIR", "/model"))
     with tempfile.TemporaryDirectory() as d:
         archive = Path(d) / "model.tar.gz"
-        with httpx.stream("GET", url, timeout=600, follow_redirects=True) as r:
+        with net.client(url).stream("GET", url, timeout=600, follow_redirects=True) as r:
             r.raise_for_status()
             with open(archive, "wb") as f:
                 for chunk in r.iter_bytes():

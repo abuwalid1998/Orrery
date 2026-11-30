@@ -15,11 +15,11 @@ from __future__ import annotations
 import base64
 import hashlib
 
-import httpx
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import net
 from .config import get_settings
 from .models import Secret, utcnow
 
@@ -38,7 +38,7 @@ def _vault_path(project_id: str | None, name: str) -> str:
 def put_secret(db: Session, name: str, value: str, project_id: str | None = None) -> str:
     s = get_settings()
     if s.vault_addr:
-        r = httpx.post(
+        r = net.post(
             f"{s.vault_addr}/v1/{s.vault_mount}/data/{_vault_path(project_id, name)}",
             headers={"X-Vault-Token": s.vault_token or ""},
             json={"data": {"value": value}},
@@ -72,7 +72,7 @@ def resolve_secret(db: Session, ref: str | None, project_id: str | None = None) 
         raise KeyError(f"secret not found: {name}")
     s = get_settings()
     if row.ciphertext == "vault":
-        r = httpx.get(
+        r = net.get(
             f"{s.vault_addr}/v1/{s.vault_mount}/data/{_vault_path(row.project_id, name)}",
             headers={"X-Vault-Token": s.vault_token or ""},
             timeout=10,
