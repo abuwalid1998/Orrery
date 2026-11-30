@@ -26,6 +26,12 @@ orrery up
 Open http://localhost:8600 and sign in as `admin`. The password is printed by `orrery up` and saved in
 `~/.orrery/admin-password.txt` (`%USERPROFILE%\.orrery\admin-password.txt` on Windows).
 
+> **Windows: `orrery` is "not recognized"?** pip put `orrery.exe` in a Scripts folder that is not on your PATH
+> (it prints a warning naming the folder during install). Either run `python -m orrery up` (works everywhere), or
+> add that folder to PATH: `py -m site --user-base` shows the base — the command lives in its `Scripts`
+> subfolder (for the Microsoft Store Python it is under `%LOCALAPPDATA%\Packages\PythonSoftwareFoundation...`).
+> Using a virtual environment avoids this: `py -m venv .venv`, `.venv\Scripts\activate`, then `pip install …`.
+
 > **Corporate network?** Orrery talks to itself directly even when `HTTP(S)_PROXY` is set. Importing from
 > Hugging Face or Kaggle goes out through your proxy; if it needs credentials, put them in the proxy URL, e.g.
 > `HTTPS_PROXY=http://user:pass@proxy.bank.local:8080`.

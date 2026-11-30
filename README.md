@@ -61,6 +61,9 @@ orrery up            # → http://localhost:8600   (admin password is printed & 
 orrery demo          # in a second terminal: seeds a full credit-risk project end-to-end
 ```
 
+> On Windows, if PowerShell says `orrery` is not recognized, run `python -m orrery up` instead. pip installed the
+> command into a Scripts folder that is not on PATH ([details](docs/GETTING_STARTED.md#0-install-and-start)).
+
 **First time?** Sign in and the **system tour** opens by itself. Then follow **Get started** in the sidebar: seven guided
 steps take an example dataset (or one from **Hugging Face** or **Kaggle**) to a validated, deployed model you can call.
 → [Getting Started guide](docs/GETTING_STARTED.md) (console, Python and cURL versions).
