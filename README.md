@@ -1,0 +1,219 @@
+<p align="center">
+  <img src="docs/assets/orrery-banner.svg" alt="Orrery — every model, in perfect orbit" width="100%"/>
+</p>
+
+<p align="center">
+  <a href="https://github.com/abuwalid1998/Orrery/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/abuwalid1998/Orrery/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Python" src="https://img.shields.io/badge/python-3.10%E2%80%933.13-3776AB?logo=python&logoColor=white">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-control%20plane-009688?logo=fastapi&logoColor=white">
+  <img alt="React" src="https://img.shields.io/badge/React%20%2B%20TS-console-61DAFB?logo=react&logoColor=black">
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white">
+  <img alt="Kubernetes" src="https://img.shields.io/badge/Helm-Kubernetes-326CE5?logo=kubernetes&logoColor=white">
+  <img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-d9a441">
+</p>
+
+<p align="center">
+  <b>One control plane for the whole machine-learning lifecycle, running wherever your compute lives.</b><br/>
+  Your laptop, a VM in the basement, a GPU box behind a firewall, or a Kubernetes cluster:<br/>
+  ingest → validate → train → track → register → gate → deploy → monitor → shadow-test → roll back.
+</p>
+
+<p align="center">
+  <a href="#-quickstart-60-seconds">Quickstart</a> ·
+  <a href="#-a-tour">Tour</a> ·
+  <a href="#-architecture">Architecture</a> ·
+  <a href="#-run-it-anywhere">Run anywhere</a> ·
+  <a href="docs/SPEC_REVIEW.md">Spec review</a> ·
+  <a href="docs/API_GUIDE.md">API</a> ·
+  <a href="#-roadmap">Roadmap</a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/overview.png" alt="Orrery console — overview" width="100%"/>
+</p>
+
+---
+
+## ✦ Why Orrery?
+
+An [orrery](https://en.wikipedia.org/wiki/Orrery) is the brass clockwork model that keeps every
+planet on its own orbit around one sun. That is the design: **one control plane, many models,
+each on its own orbit** of versions, deployments and feedback, and you can see all of them at once.
+
+| | |
+|---|---|
+| 🪐 **Runs anywhere** | `pip install` + `orrery up` on a laptop (SQLite, no services needed). The same binary runs on PostgreSQL + S3 + Kubernetes in production. |
+| 🛰️ **Outbound-only agents** | Remote servers never open an inbound port. Agents dial out, claim leased jobs and keep serving even if the control plane goes down. |
+| 🧪 **Validation is a gate** | 15 rule types (nulls, leakage, PII, balance, ranges…) with `PASS / PASS_WITH_WARNINGS / FAIL`, remediation hints and **audited overrides**. |
+| 🧬 **Reproducible by construction** | Every run pins the data digest, code digest, params, seed, libraries and hardware. Every model is an immutable, digest-addressed package. |
+| 🚦 **Safe rollouts** | Health checks + smoke tests before switching. A failed rollout leaves the previous revision serving. Rollback, canary, shadow and blue/green included. |
+| 🔭 **Honest monitoring** | Latency/errors/resources, PSI drift per feature, prediction drift, and **online accuracy only from real labels**, never guessed. |
+| 🔐 **Accountable** | Argon2id, scoped API keys, encrypted secrets / Vault, and a **SHA-256 hash-chained audit trail** you can verify and export to your SIEM. |
+| 🔌 **Plug-and-play for developers** | Every deployment ships a contract-generated OpenAPI spec plus cURL/Python/JS/TS/Java snippets, retry guidance and a playground. |
+
+## 🚀 Quickstart (60 seconds)
+
+```bash
+pip install "git+https://github.com/abuwalid1998/Orrery.git"
+orrery up            # → http://localhost:8600   (admin password is printed & saved to ~/.orrery)
+orrery demo          # in a second terminal: seeds a full credit-risk project end-to-end
+```
+
+`orrery demo` uploads and validates a dataset, trains two candidates, evaluates them against quality gates,
+deploys one, shadow-tests the other, then streams traffic with drift and label feedback.
+Every screen in the console will have data to show.
+
+<details>
+<summary><b>…or with the Python SDK</b></summary>
+
+```python
+from orrery.sdk import Client
+
+ml = Client("http://localhost:8600", username="admin", password="…")
+project = ml.get_or_create_project("churn")
+ds  = ml.upload_dataset(project["id"], "customers", "customers.csv", target_column="churned")  # validated on upload
+run = ml.wait_run(ml.train(project["id"], ds["id"], "gradient_boosting", register_as="churn")["id"])
+ml.wait_evaluation(ml.evaluate(run["model_version_id"], ds["id"], [{"metric": "roc_auc", "op": ">=", "threshold": 0.8}])["id"])
+dep = ml.wait_deployment(ml.deploy(project["id"], "churn", run["model_version_id"])["id"])
+
+app = Client("http://localhost:8600", api_key="ork_…")                      # what an application developer uses
+print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5}).outputs)
+```
+</details>
+
+## 🔭 A tour
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/deployment.png" alt="Deployment live metrics"/><br/><sub><b>Deployment dashboard:</b> throughput, p50/p95/p99, errors, CPU/memory, replica health.</sub></td>
+    <td width="50%"><img src="docs/assets/deployment-drift.png" alt="Drift and online quality"/><br/><sub><b>Drift & quality:</b> PSI per feature against the training profile; online metrics from real feedback labels.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/model-lineage.png" alt="Model lineage"/><br/><sub><b>Lineage:</b> source data → validated snapshot → training run → immutable version → deployments.</sub></td>
+    <td><img src="docs/assets/testing.png" alt="Shadow testing"/><br/><sub><b>Shadow tests:</b> mirrored traffic and agreement, latency and error comparison with zero user impact.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/deployment-integrate.png" alt="Integration kit"/><br/><sub><b>Integration kit:</b> OpenAPI, schemas and ready-to-paste snippets generated from the live contract.</sub></td>
+    <td><img src="docs/assets/audit.png" alt="Audit log"/><br/><sub><b>Audit:</b> append-only, hash-chained and verifiable, with actor, target, result and correlation ID.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/run.png" alt="Training run"/><br/><sub><b>Training runs:</b> live logs, streamed curves and a full reproducibility record.</sub></td>
+    <td><img src="docs/assets/login.png" alt="Sign in"/><br/><sub><b>Dark & light themes</b> and an observatory-inspired console that works offline/air-gapped (fonts bundled, no CDNs).</sub></td>
+  </tr>
+</table>
+
+## 🧭 What's inside
+
+| Lifecycle stage | Capabilities |
+|---|---|
+| **Data** | Upload CSV/TSV/JSON/JSONL/Parquet/Avro/ORC/Excel/text · SQL (any SQLAlchemy DB, incremental), S3/MinIO, HTTP connectors · immutable Parquet snapshots · profiling & preview · 15-rule validation gate · lineage |
+| **Pipelines** | DAG preprocessing/feature engineering as code: 20 reusable ops (impute, encode, scale, split, join…), versioned, executed on agents, step-level status & logs |
+| **Training** | scikit-learn templates (LR, RF, HistGB, ExtraTrees, MLP, Ridge, kNN), XGBoost/LightGBM adapters, PyTorch→TorchScript, or **your own `train.py`** · isolated workers · live logs & curves · cancel/retry/retrain |
+| **Experiments** | Side-by-side comparison with data digest, code digest, params, seed and library versions |
+| **Registry** | Families + immutable versions · stages (candidate → validated → staging → production → archived/deprecated) · aliases (`champion`) · signatures · lineage · package download |
+| **Evaluation** | Task-aware metrics with definitions & averaging (classification, regression) · confusion matrix · per-class · **quality gates**, absolute or relative to production, fail-closed |
+| **Deployment** | Process / Docker / Kubernetes adapters · REST + batch · contract-validated I/O · replicas, resources, timeouts · manual + request-driven autoscaling · safe rolling, canary, rollback · manifest export |
+| **Monitoring** | Live service + resource metrics · PSI feature & prediction drift · online quality from delayed labels · Prometheus `/metrics` · Grafana dashboard · reports (JSON/CSV) |
+| **Testing** | Shadow deployments with sampling, masking and exclusion · scenario suites with assertions/tolerances · synthetic & fuzz traffic · promote shadow → primary |
+| **Operations** | Alert rules (dedup, cooldown, auto-resolve) · email / webhook / Slack / Teams · in-app inbox · hash-chained audit with SIEM export · API keys · encrypted secrets / Vault |
+
+## 🏛️ Architecture
+
+```mermaid
+flowchart LR
+    ENG([ML engineer]) --> API
+    APP([Applications]) --> GW
+    subgraph CP["Control Plane · one image, three modes"]
+      API["Management API + Console<br/>/api/v1"]
+      GW["Inference Gateway<br/>/inference/v1"]
+      Q[("Durable job queue<br/>(leases · idempotency)")]
+      DB[("PostgreSQL / SQLite<br/>metadata · hash-chained audit")]
+      OBJ[("S3 / MinIO / filesystem<br/>datasets · model packages")]
+    end
+    subgraph EP["Execution Plane · anywhere"]
+      AG["Environment Agent<br/>outbound-only"]
+      W["Isolated workers<br/>train · evaluate · pipelines"]
+      RT["Model runtimes<br/>process · Docker · K8s"]
+    end
+    API --> Q --> AG
+    API --- DB & OBJ
+    AG -- "heartbeat · claim · logs · artifacts" --> API
+    AG --> W & RT
+    GW -- "contract-validated" --> RT
+    GW -. "async shadow mirror" .-> RT
+```
+
+- **Control Plane** coordinates and never runs user code or unpickles models.
+- **Execution Plane** does the work close to data and GPUs and reconciles itself to the desired state.
+- Deep dive: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · design decision: [ADR-0001](docs/adr/0001-durable-job-queue.md)
+
+## 🌍 Run it anywhere
+
+| Where | How |
+|---|---|
+| 💻 **Laptop / single VM** | `orrery up`: SQLite + local storage + embedded agent |
+| 🐳 **Enterprise, single host** | `cp .env.example .env && docker compose up -d --build`: PostgreSQL, MinIO, separate API & gateway processes, agent, Prometheus, Grafana |
+| ☸️ **Kubernetes** | `helm install orrery deploy/helm/orrery …`: HA API, autoscaled gateway, in-cluster agent deploying each model as its own Deployment + Service + HPA |
+| 🛰️ **Hybrid / remote GPUs** | `orrery agent --url https://orrery.example.org --enroll ore_… --isolation docker` on any host that can reach the control plane |
+
+Full guide, configuration reference and operations runbook: **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
+
+## 📐 Built from a specification
+
+Orrery implements the *Enterprise MLOps Platform BRD / SRS / Technical Architecture v1.0*
+([original](docs/spec/BRD-v1.0.md)). The spec was reviewed first, and **20 findings → 20 enhancements** were applied:
+a concrete agent protocol, a tamper-evident audit chain, a model package format, revision state machines,
+fail-closed quality gates, shadow privacy semantics and more.
+
+- 📝 [Specification review & enhancements](docs/SPEC_REVIEW.md)
+- ✅ [Requirements traceability matrix](docs/TRACEABILITY.md): every FR/NFR mapped to code
+- 🧪 All 17 MVP acceptance scenarios (AT-01 … AT-17) are **automated tests** against a live control plane and real agents
+
+```bash
+pip install -e ".[dev]" && pytest          # unit + full acceptance suite
+```
+
+## 🔐 Security at a glance
+
+Argon2id passwords · opaque, revocable sessions (`HttpOnly`, `SameSite=Strict`) · login throttling ·
+scoped, project-restricted, rotatable API keys · secrets referenced as `secret://…` (Fernet-encrypted or Vault KV v2), never stored in config ·
+SHA-256 verification of data and models before every use · signed, expiring artifact URLs ·
+non-root, read-only, capability-dropped runtime containers · scrubbed worker environments with memory limits ·
+hash-chained audit with secret redaction. Report vulnerabilities via [SECURITY.md](SECURITY.md).
+
+## 🗺️ Roadmap
+
+- [x] **Phase 1, Foundation:** login, projects, ingestion, validation gate, pipelines, training, tracking, registry, gates, packaging, local & remote deployment, REST + OpenAPI, dashboards, audit, notifications
+- [x] **Phase 2 (partial):** Kubernetes adapter, XGBoost/LightGBM/PyTorch, batch inference, Prometheus, drift, delayed-label quality, autoscaling, canary, webhooks/Slack/Teams, reports
+- [x] **Phase 3 (partial):** shadow deployments, scenario suites, synthetic/fuzz traffic, champion/challenger promotion
+- [ ] Hugging Face & LoRA/QLoRA fine-tuning · TensorFlow adapter · gRPC & event-driven inference
+- [ ] OpenTelemetry tracing · PDF reports · scheduled pipelines & retraining triggers · request replay
+- [ ] Temporal/Argo orchestration adapter · Alembic migrations
+- [ ] **Phase 4:** SSO (OIDC/SAML), RBAC & approval workflows (the data model is ready), multi-tenancy
+
+## 🗂️ Repository layout
+
+```
+src/orrery/
+├── app.py · cli.py · sdk.py · gateway.py    control plane, CLI, Python SDK, inference gateway
+├── api/                                       management API routers
+├── services/                                  jobs · data · lifecycle · deployments · monitoring · notify
+├── agent/                                     execution-plane agent + process/docker/kubernetes adapters
+├── ml/  runtime/  data/  deploy/              training, packaging, serving, connectors, validation, manifests
+└── console_dist/                              built web console (shipped inside the wheel)
+console/                                       React + TypeScript source
+deploy/                                        Dockerfile · Helm chart · Prometheus/Grafana
+docs/                                          spec review · architecture · deployment · API · traceability · ADRs
+tests/                                         unit tests + AT-01…AT-17 acceptance suite
+```
+
+## 🤝 Contributing
+
+Issues and PRs are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+Console dev loop: `orrery up` in one terminal, `npm --prefix console run dev` in another (Vite proxies `/api` to `:8600`).
+
+## 📄 License
+
+[Apache License 2.0](LICENSE)
+
+<p align="center"><sub>Built with brass, starlight and a healthy fear of silent model failures. ✦</sub></p>

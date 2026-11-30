@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-label="Orrery — every model, in perfect orbit">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070b16"/>
+      <stop offset="100%" stop-color="#101833"/>
+    </linearGradient>
+    <radialGradient id="glowB" cx="85%" cy="0%" r="60%">
+      <stop offset="0%" stop-color="#7aa2ff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#7aa2ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowG" cx="10%" cy="100%" r="55%">
+      <stop offset="0%" stop-color="#d9a441" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#d9a441" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sun" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fff3cf"/>
+      <stop offset="55%" stop-color="#f5c96a"/>
+      <stop offset="100%" stop-color="#d9a441" stop-opacity="0.15"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="340" rx="22" fill="url(#bg)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#glowB)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#glowG)"/>
+  <g fill="#e7eaf3" opacity="0.55">
+    <circle cx="80" cy="60" r="1.2"/><circle cx="210" cy="290" r="1"/><circle cx="420" cy="40" r="1.4"/>
+    <circle cx="560" cy="300" r="1"/><circle cx="690" cy="70" r="1.1"/><circle cx="1130" cy="290" r="1.3"/>
+    <circle cx="1010" cy="40" r="1"/><circle cx="330" cy="170" r="0.9"/><circle cx="760" cy="230" r="1"/>
+  </g>
+
+  <!-- the orrery -->
+  <g transform="translate(930 170)">
+    <ellipse rx="210" ry="74" fill="none" stroke="#d9a441" stroke-opacity="0.45" stroke-width="1.5" transform="rotate(-14)"/>
+    <ellipse rx="150" ry="52" fill="none" stroke="#7aa2ff" stroke-opacity="0.5" stroke-width="1.4" transform="rotate(10)"/>
+    <ellipse rx="92" ry="32" fill="none" stroke="#b493ff" stroke-opacity="0.5" stroke-width="1.3" transform="rotate(-4)" stroke-dasharray="3 5"/>
+    <circle r="30" fill="url(#sun)"/>
+    <circle r="15" fill="#f5c96a"/>
+    <g transform="rotate(-14)">
+      <circle r="9" fill="#7aa2ff">
+        <animateMotion dur="14s" repeatCount="indefinite" path="M210,0 A210,74 0 1,1 -210,0 A210,74 0 1,1 210,0"/>
+      </circle>
+    </g>
+    <g transform="rotate(10)">
+      <circle r="7" fill="#3ecf8e">
+        <animateMotion dur="9s" repeatCount="indefinite" path="M-150,0 A150,52 0 1,1 150,0 A150,52 0 1,1 -150,0"/>
+      </circle>
+    </g>
+    <g transform="rotate(-4)">
+      <circle r="5" fill="#e7eaf3">
+        <animateMotion dur="5s" repeatCount="indefinite" path="M92,0 A92,32 0 1,1 -92,0 A92,32 0 1,1 92,0"/>
+      </circle>
+    </g>
+  </g>
+
+  <g font-family="'Space Grotesk','Segoe UI',Helvetica,Arial,sans-serif">
+    <text x="64" y="132" fill="#e7eaf3" font-size="74" font-weight="700" letter-spacing="14">ORRERY</text>
+    <text x="68" y="182" fill="#f5c96a" font-size="27" font-weight="500">every model, in perfect orbit.</text>
+    <text x="68" y="232" fill="#b4bcd3" font-size="18">The open, infrastructure-agnostic MLOps platform —</text>
+    <text x="68" y="258" fill="#b4bcd3" font-size="18">data · training · registry · deployment · monitoring · shadow testing</text>
+    <text x="68" y="298" fill="#7e88a6" font-size="15" font-family="'JetBrains Mono',Menlo,monospace">$ pip install orrery &amp;&amp; orrery up</text>
+  </g>
+</svg>

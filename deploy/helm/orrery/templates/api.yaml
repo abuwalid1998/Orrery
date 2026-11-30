@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "orrery.fullname" . }}-api
+  labels: {{- include "orrery.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api } }
+  template:
+    metadata:
+      labels: {{- include "orrery.labels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "8600" }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001 }
+      containers:
+        - name: api
+          image: {{ include "orrery.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["server", "--mode", "all", "--port", "8600"]
+          env:
+            {{- include "orrery.env" . | nindent 12 }}
+            - name: ORRERY_ADMIN_USER
+              value: {{ .Values.admin.username | quote }}
+            - name: ORRERY_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "orrery.fullname" . }}, key: ADMIN_PASSWORD } }
+            - name: ORRERY_BOOTSTRAP_ENROLLMENT_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ include "orrery.fullname" . }}, key: ENROLLMENT_TOKEN } }
+            - name: ORRERY_BOOTSTRAP_ENVIRONMENT
+              value: {{ .Values.agent.environmentName | quote }}
+            - name: ORRERY_BOOTSTRAP_ENVIRONMENT_TYPE
+              value: kubernetes
+          {{- include "orrery.envFrom" . | nindent 10 }}
+          ports: [{ name: http, containerPort: 8600 }]
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 15 }
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "orrery.fullname" . }}-api
+  labels: {{- include "orrery.labels" . | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api }
+  ports: [{ name: http, port: 80, targetPort: http }]

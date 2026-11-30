@@ -1,0 +1,49 @@
+image:
+  repository: ghcr.io/abuwalid1998/orrery
+  tag: ""            # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+publicUrl: https://orrery.example.org
+
+# External, production-grade dependencies (recommended): managed PostgreSQL + S3-compatible storage.
+database:
+  url: ""            # postgresql+psycopg://user:pass@host:5432/orrery  (or use existingSecret)
+  existingSecret: ""  # secret with key DATABASE_URL
+artifacts:
+  store: s3://orrery-artifacts/
+  s3EndpointUrl: ""   # e.g. http://minio.minio:9000 ; empty for AWS S3
+  existingSecret: ""  # secret with AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (or use IRSA / workload identity)
+
+secretKey: ""         # long random string; generated if empty (set it explicitly for multi-replica stability!)
+admin:
+  username: admin
+  password: ""        # generated if empty; read it with: kubectl get secret <release>-orrery -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d
+agentEnrollmentToken: ""  # generated if empty
+
+api:
+  replicas: 2
+  resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { memory: 1Gi } }
+gateway:
+  replicas: 2
+  workers: 2
+  resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { memory: 1Gi } }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 70 }
+agent:
+  enabled: true
+  replicas: 1
+  environmentName: k8s-workers
+  # The in-cluster agent runs training jobs as isolated processes and deploys models with the
+  # kubernetes adapter (Deployment + Service + HPA per model) into modelNamespace.
+  modelNamespace: orrery-models
+  createModelNamespaceRbac: true
+  resources: { requests: { cpu: 500m, memory: 1Gi }, limits: { memory: 4Gi } }
+
+ingress:
+  enabled: false
+  className: nginx
+  host: orrery.example.org
+  gatewayHost: ml.example.org
+  tls: []
+
+serviceMonitor:
+  enabled: false

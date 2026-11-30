@@ -1,0 +1,112 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Orrery enterprise stack (single host)
+#
+#   cp .env.example .env    # then set real secrets
+#   docker compose up -d --build
+#   open http://localhost:8600            (console / API)
+#        http://localhost:8601            (inference gateway)
+#        http://localhost:3000            (Grafana, admin / $GRAFANA_PASSWORD)
+#
+# Control Plane: PostgreSQL metadata · MinIO artifacts · separate API & gateway processes
+# Execution Plane: an agent that self-enrolls and runs training + model runtimes
+# Observability: Prometheus + Grafana (provisioned dashboard)
+# ──────────────────────────────────────────────────────────────────────────────
+x-orrery-env: &orrery-env
+  ORRERY_DATABASE_URL: postgresql+psycopg://orrery:${POSTGRES_PASSWORD:-orrery-change-me}@postgres:5432/orrery
+  ORRERY_ARTIFACT_STORE: s3://orrery-artifacts/
+  ORRERY_S3_ENDPOINT_URL: http://minio:9000
+  AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-orrery}
+  AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-orrery-change-me}
+  AWS_DEFAULT_REGION: us-east-1
+  ORRERY_SECRET_KEY: ${ORRERY_SECRET_KEY:-please-generate-a-long-random-secret}
+  ORRERY_PUBLIC_URL: ${ORRERY_PUBLIC_URL:-http://localhost:8600}
+  ORRERY_EMBEDDED_AGENT: "false"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: orrery
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-orrery-change-me}
+      POSTGRES_DB: orrery
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orrery"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:RELEASE.2024-10-13T13-34-11Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-orrery}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-orrery-change-me}
+    volumes: [minio:/data]
+    ports: ["9001:9001"]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  orrery-api:
+    build: { context: ., dockerfile: deploy/docker/Dockerfile }
+    image: ${ORRERY_IMAGE:-orrery:latest}
+    command: ["server", "--mode", "all", "--port", "8600"]  # API + console (+ inference for the console playground)
+    environment:
+      <<: *orrery-env
+      ORRERY_ADMIN_USER: ${ORRERY_ADMIN_USER:-admin}
+      ORRERY_ADMIN_PASSWORD: ${ORRERY_ADMIN_PASSWORD:-change-me-now}
+      ORRERY_BOOTSTRAP_ENROLLMENT_TOKEN: ${ORRERY_AGENT_ENROLLMENT_TOKEN:-ore_compose-bootstrap-change-me}
+      ORRERY_BOOTSTRAP_ENVIRONMENT: compose-workers
+    ports: ["8600:8600"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    restart: unless-stopped
+
+  orrery-gateway:
+    image: ${ORRERY_IMAGE:-orrery:latest}
+    command: ["server", "--mode", "gateway", "--port", "8600", "--workers", "2"]
+    environment: *orrery-env
+    ports: ["8601:8600"]
+    depends_on: [orrery-api]
+    restart: unless-stopped
+
+  orrery-agent:
+    image: ${ORRERY_IMAGE:-orrery:latest}
+    command: ["agent"]
+    environment:
+      ORRERY_AGENT_URL: http://orrery-api:8600
+      ORRERY_AGENT_ENROLL: ${ORRERY_AGENT_ENROLLMENT_TOKEN:-ore_compose-bootstrap-change-me}
+      ORRERY_AGENT_NAME: compose-agent-1
+      ORRERY_AGENT_ADVERTISE_HOST: orrery-agent
+      ORRERY_AGENT_WORKDIR: /var/lib/orrery/agent
+      ORRERY_AGENT_MAX_JOBS: "2"
+    volumes: [agent:/var/lib/orrery]
+    depends_on: [orrery-api]
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes: [./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+    ports: ["9090:9090"]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-orrery}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  minio:
+  agent:

@@ -1,0 +1,207 @@
+"""Orrery Python SDK — a small, stable client for both application developers and ML engineers.
+
+Application developers::
+
+    from orrery.sdk import Client
+    client = Client("https://ml.example.org", api_key="ork_...")
+    result = client.predict("customer-risk", {"age": 35, "transactions_30d": 18})
+    print(result.outputs, result.model_version)
+
+ML engineers (management API)::
+
+    client = Client("http://localhost:8600", username="admin", password="...")
+    ds = client.upload_dataset(project_id, "customers", "customers.csv", target_column="churn")
+    run = client.train(project_id, ds["id"], template="gradient_boosting", register_as="churn")
+    client.wait_run(run["id"])
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+
+class OrreryError(Exception):
+    def __init__(self, status: int, code: str, message: str, details: Any = None, request_id: str | None = None):
+        super().__init__(f"[{status} {code}] {message}")
+        self.status, self.code, self.message, self.details, self.request_id = status, code, message, details, request_id
+
+
+@dataclass
+class Prediction:
+    outputs: Any
+    model_version: str | None
+    request_id: str
+    latency_ms: float | None
+    revision: int | None = None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def output(self) -> Any:  # alias used in the BRD example
+        return self.outputs
+
+
+class Client:
+    RETRY_STATUS = {429, 502, 503, 504}
+
+    def __init__(self, endpoint: str, api_key: str | None = None, *, username: str | None = None,
+                 password: str | None = None, token: str | None = None, timeout: float = 32.0, retries: int = 3,
+                 verify: bool | str = True):
+        self.endpoint = endpoint.rstrip("/")
+        self.retries = retries
+        self.http = httpx.Client(base_url=self.endpoint, timeout=timeout, verify=verify,
+                                 headers={"User-Agent": "orrery-sdk/0.1"})
+        self._token = api_key or token
+        if username and password and not self._token:
+            self.login(username, password)
+
+    # -- plumbing ---------------------------------------------------------------------------
+    def _headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self._token}"} if self._token else {}
+
+    def _request(self, method: str, path: str, *, retry: bool = False, **kw) -> httpx.Response:
+        attempts = self.retries + 1 if retry else 1
+        for i in range(attempts):
+            try:
+                r = self.http.request(method, path, headers=self._headers() | kw.pop("headers", {}), **kw)
+            except httpx.TransportError:
+                if i + 1 >= attempts:
+                    raise
+                time.sleep(min(2**i, 8) * (0.5 + random.random()))
+                continue
+            if r.status_code in self.RETRY_STATUS and i + 1 < attempts:
+                time.sleep(min(2**i, 8) * (0.5 + random.random()))
+                continue
+            if r.status_code >= 400:
+                try:
+                    e = r.json().get("error", {})
+                except ValueError:
+                    e = {"code": "http_error", "message": r.text[:300]}
+                raise OrreryError(r.status_code, e.get("code", "error"), e.get("message", ""), e.get("details"),
+                                  e.get("request_id"))
+            return r
+        raise RuntimeError("unreachable")
+
+    def _json(self, method: str, path: str, **kw) -> Any:
+        return self._request(method, path, **kw).json()
+
+    # -- inference --------------------------------------------------------------------------
+    def predict(self, deployment: str, payload: dict[str, Any] | list[dict[str, Any]], request_id: str | None = None
+                ) -> Prediction:
+        body: dict[str, Any] = {"inputs": payload}
+        if request_id:
+            body["request_id"] = request_id
+        d = self._json("POST", f"/inference/v1/deployments/{deployment}/predict", json=body, retry=True)
+        return Prediction(d["outputs"], d.get("model_version"), d.get("request_id"), d.get("latency_ms"),
+                          d.get("revision"), d)
+
+    def feedback(self, deployment: str, request_id: str, label: Any) -> dict[str, Any]:
+        return self._json("POST", f"/inference/v1/deployments/{deployment}/feedback",
+                          json={"request_id": request_id, "label": label})
+
+    def health(self, deployment: str) -> dict[str, Any]:
+        return self.http.get(f"/inference/v1/deployments/{deployment}/health").json()
+
+    # -- management -------------------------------------------------------------------------
+    def login(self, username: str, password: str) -> dict[str, Any]:
+        d = self._json("POST", "/api/v1/auth/login", json={"username": username, "password": password})
+        self._token = d["token"]
+        return d
+
+    def projects(self) -> list[dict[str, Any]]:
+        return self._json("GET", "/api/v1/projects")
+
+    def create_project(self, name: str, description: str | None = None, tags: list[str] | None = None) -> dict[str, Any]:
+        return self._json("POST", "/api/v1/projects", json={"name": name, "description": description, "tags": tags or []})
+
+    def get_or_create_project(self, name: str, description: str | None = None) -> dict[str, Any]:
+        for p in self.projects():
+            if p["name"] == name:
+                return p
+        return self.create_project(name, description)
+
+    def upload_dataset(self, project_id: str, name: str, path: str | Path, *, target_column: str | None = None,
+                       description: str | None = None, fmt: str | None = None) -> dict[str, Any]:
+        p = Path(path)
+        data = {"project_id": project_id, "name": name}
+        for k, v in (("target_column", target_column), ("description", description), ("format", fmt)):
+            if v:
+                data[k] = v
+        with open(p, "rb") as f:
+            return self._json("POST", "/api/v1/datasets/upload", data=data, files={"file": (p.name, f)})
+
+    def validate(self, dataset_id: str, rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        return self._json("POST", f"/api/v1/datasets/{dataset_id}/validate", json={"rules": rules})
+
+    def train(self, project_id: str, dataset_id: str, template: str, **kw) -> dict[str, Any]:
+        return self._json("POST", "/api/v1/training-runs",
+                          json={"project_id": project_id, "dataset_id": dataset_id, "template": template, **kw})
+
+    def run(self, run_id: str) -> dict[str, Any]:
+        return self._json("GET", f"/api/v1/training-runs/{run_id}")
+
+    def wait_run(self, run_id: str, timeout: float = 900, poll: float = 1.0) -> dict[str, Any]:
+        return self._wait(lambda: self.run(run_id), lambda r: r["status"] in ("succeeded", "failed", "cancelled"),
+                          timeout, poll)
+
+    def models(self, project_id: str) -> list[dict[str, Any]]:
+        return self._json("GET", "/api/v1/models", params={"project_id": project_id})
+
+    def versions(self, model_id: str) -> list[dict[str, Any]]:
+        return self._json("GET", f"/api/v1/models/{model_id}/versions")
+
+    def evaluate(self, model_version_id: str, dataset_id: str, gates: list[dict[str, Any]] | None = None,
+                 split: str | None = None) -> dict[str, Any]:
+        return self._json("POST", f"/api/v1/model-versions/{model_version_id}/evaluate",
+                          json={"dataset_id": dataset_id, "gates": gates or [], "split": split})
+
+    def wait_evaluation(self, eval_id: str, timeout: float = 600) -> dict[str, Any]:
+        return self._wait(lambda: self._json("GET", f"/api/v1/evaluations/{eval_id}"),
+                          lambda e: e["status"] in ("passed", "failed", "error"), timeout, 1.0)
+
+    def deploy(self, project_id: str, name: str, model_version_id: str, **kw) -> dict[str, Any]:
+        return self._json("POST", "/api/v1/deployments",
+                          json={"project_id": project_id, "name": name, "model_version_id": model_version_id, **kw})
+
+    def deployment(self, dep_id: str) -> dict[str, Any]:
+        return self._json("GET", f"/api/v1/deployments/{dep_id}")
+
+    def wait_deployment(self, dep_id: str, timeout: float = 300, revision: int | None = None) -> dict[str, Any]:
+        def done(d):
+            if revision is not None:
+                rev = next((r for r in d["revisions"] if r["revision"] == revision), None)
+                return rev is not None and rev["status"] in ("active", "failed", "superseded")
+            return d["status"] in ("running", "failed", "degraded") and d["current_revision"] > 0 or d["status"] == "failed"
+
+        return self._wait(lambda: self.deployment(dep_id), done, timeout, 1.0)
+
+    def scale(self, dep_id: str, replicas: int, reason: str | None = None) -> dict[str, Any]:
+        return self._json("POST", f"/api/v1/deployments/{dep_id}/scale", json={"replicas": replicas, "reason": reason})
+
+    def rollback(self, dep_id: str, to_revision: int | None = None, reason: str | None = None) -> dict[str, Any]:
+        return self._json("POST", f"/api/v1/deployments/{dep_id}/rollback",
+                          json={"to_revision": to_revision, "reason": reason})
+
+    def metrics(self, dep_id: str, window_s: int = 3600) -> dict[str, Any]:
+        return self._json("GET", f"/api/v1/deployments/{dep_id}/metrics", params={"window_s": window_s})
+
+    def create_api_key(self, name: str, project_id: str | None = None, scopes: list[str] | None = None) -> dict[str, Any]:
+        return self._json("POST", "/api/v1/api-keys",
+                          json={"name": name, "project_id": project_id, "scopes": scopes or ["inference"]})
+
+    @staticmethod
+    def _wait(fetch, done, timeout: float, poll: float):
+        deadline = time.time() + timeout
+        while True:
+            obj = fetch()
+            if done(obj):
+                return obj
+            if time.time() > deadline:
+                raise TimeoutError(json.dumps(obj, default=str)[:500])
+            time.sleep(poll)

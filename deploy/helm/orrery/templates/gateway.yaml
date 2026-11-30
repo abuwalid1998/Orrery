@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "orrery.fullname" . }}-gateway
+  labels: {{- include "orrery.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: gateway } }
+  template:
+    metadata:
+      labels: {{- include "orrery.labels" . | nindent 8 }}
+        app.kubernetes.io/component: gateway
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "8600" }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: gateway
+          image: {{ include "orrery.image" . }}
+          args: ["server", "--mode", "gateway", "--port", "8600", "--workers", "{{ .Values.gateway.workers }}"]
+          env: {{- include "orrery.env" . | nindent 12 }}
+          {{- include "orrery.envFrom" . | nindent 10 }}
+          ports: [{ name: http, containerPort: 8600 }]
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 15 }
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }, { name: home, mountPath: /var/lib/orrery }]
+      volumes: [{ name: tmp, emptyDir: {} }, { name: home, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "orrery.fullname" . }}-gateway
+  labels: {{- include "orrery.labels" . | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: gateway }
+  ports: [{ name: http, port: 80, targetPort: http }]
+{{- if .Values.gateway.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "orrery.fullname" . }}-gateway
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ include "orrery.fullname" . }}-gateway }
+  minReplicas: {{ .Values.gateway.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.gateway.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ .Values.gateway.autoscaling.targetCPUUtilizationPercentage }} } }
+{{- end }}

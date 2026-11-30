@@ -1,0 +1,8 @@
+apiVersion: v2
+name: orrery
+description: Orrery — the open, infrastructure-agnostic MLOps platform (control plane, inference gateway, execution agent)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [mlops, model-serving, model-registry, monitoring]
+home: https://github.com/abuwalid1998/Orrery

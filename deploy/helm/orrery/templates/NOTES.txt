@@ -1,0 +1,6 @@
+Orrery {{ .Chart.AppVersion }} is in orbit.
+
+Console / API:   kubectl port-forward svc/{{ include "orrery.fullname" . }}-api 8600:80   → http://localhost:8600
+Gateway:         svc/{{ include "orrery.fullname" . }}-gateway  (POST /inference/v1/deployments/<name>/predict)
+Admin password:  kubectl get secret {{ include "orrery.fullname" . }} -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d
+Agents enroll automatically into the "{{ .Values.agent.environmentName }}" environment and deploy models into "{{ .Values.agent.modelNamespace }}".

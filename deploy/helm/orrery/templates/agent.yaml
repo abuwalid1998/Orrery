@@ -1,0 +1,74 @@
+{{- if .Values.agent.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "orrery.fullname" . }}-agent
+  labels: {{- include "orrery.labels" . | nindent 4 }}
+{{- if .Values.agent.createModelNamespaceRbac }}
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: {{ .Values.agent.modelNamespace }}, labels: { app.kubernetes.io/part-of: orrery } }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: orrery-model-deployer, namespace: {{ .Values.agent.modelNamespace }} }
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services", "pods"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: orrery-model-deployer, namespace: {{ .Values.agent.modelNamespace }} }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: orrery-model-deployer }
+subjects: [{ kind: ServiceAccount, name: {{ include "orrery.fullname" . }}-agent, namespace: {{ .Release.Namespace }} }]
+{{- end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "orrery.fullname" . }}-agent
+  labels: {{- include "orrery.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  serviceName: {{ include "orrery.fullname" . }}-agent
+  replicas: {{ .Values.agent.replicas }}
+  selector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: agent } }
+  template:
+    metadata:
+      labels: {{- include "orrery.labels" . | nindent 8 }}
+        app.kubernetes.io/component: agent
+    spec:
+      serviceAccountName: {{ include "orrery.fullname" . }}-agent
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001 }
+      containers:
+        - name: agent
+          image: {{ include "orrery.image" . }}
+          args: ["agent"]
+          env:
+            - name: ORRERY_AGENT_URL
+              value: http://{{ include "orrery.fullname" . }}-api
+            - name: ORRERY_AGENT_ENROLL
+              valueFrom: { secretKeyRef: { name: {{ include "orrery.fullname" . }}, key: ENROLLMENT_TOKEN } }
+            - name: ORRERY_AGENT_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: ORRERY_AGENT_ADVERTISE_HOST
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: ORRERY_AGENT_WORKDIR
+              value: /var/lib/orrery/agent
+            - name: ORRERY_K8S_NAMESPACE
+              value: {{ .Values.agent.modelNamespace }}
+          resources: {{- toYaml .Values.agent.resources | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
+          volumeMounts: [{ name: work, mountPath: /var/lib/orrery }]
+  volumeClaimTemplates:
+    - metadata: { name: work }
+      spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: 20Gi } } }
+{{- end }}

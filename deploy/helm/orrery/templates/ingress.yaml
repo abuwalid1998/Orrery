@@ -1,0 +1,21 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "orrery.fullname" . }}
+  labels: {{- include "orrery.labels" . | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- with .Values.ingress.tls }}
+  tls: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - { path: /, pathType: Prefix, backend: { service: { name: {{ include "orrery.fullname" . }}-api, port: { number: 80 } } } }
+    - host: {{ .Values.ingress.gatewayHost }}
+      http:
+        paths:
+          - { path: /inference, pathType: Prefix, backend: { service: { name: {{ include "orrery.fullname" . }}-gateway, port: { number: 80 } } } }
+{{- end }}

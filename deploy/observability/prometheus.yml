@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: orrery-api
+    static_configs: [{ targets: ["orrery-api:8600"] }]
+  - job_name: orrery-gateway
+    static_configs: [{ targets: ["orrery-gateway:8600"] }]
