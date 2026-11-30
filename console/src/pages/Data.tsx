@@ -1,4 +1,4 @@
-import { CheckCircle2, Database, FileUp, ShieldAlert, XCircle } from "lucide-react";
+import { CheckCircle2, Database, FileUp, Plug, ShieldAlert, XCircle } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -10,11 +10,26 @@ export function Datasets() {
   const { project, toast } = useApp();
   const [rows, , reload] = useFetch<any[]>(project ? `datasets?project_id=${project.id}` : null);
   const [open, setOpen] = useState(false);
+  const [srcOpen, setSrcOpen] = useState(false);
+  const [sources, , reloadSources] = useFetch<any[]>(project ? `data-sources?project_id=${project.id}` : null);
   const nav = useNavigate();
+  const ingest = async (s: any) => {
+    try { const d = await api.post("datasets/ingest", { source_id: s.id }); toast(`Ingested ${d.name} v${d.version}`); reload(); nav(`/data/${d.id}`); }
+    catch (e: any) { toast(e.message, "err"); }
+  };
   return (
     <>
       <PageHead title="Data & Datasets" sub="Every upload becomes an immutable, content-addressed version. Validation is mandatory before data can train or evaluate a model."
-        actions={<Button kind="primary" icon={<FileUp />} onClick={() => setOpen(true)} disabled={!project}>Upload dataset</Button>} />
+        actions={<><Button icon={<Plug />} onClick={() => setSrcOpen(true)} disabled={!project}>Connect source</Button>
+          <Button kind="primary" icon={<FileUp />} onClick={() => setOpen(true)} disabled={!project}>Upload dataset</Button></>} />
+      {(sources || []).length > 0 && (
+        <Card title="Connected sources" className="mb" pad={false}>
+          <table className="table"><tbody>{sources!.map((s) => (
+            <tr key={s.id}><td><b>{s.name}</b><div className="tiny muted">{s.id}</div></td><td><span className="chip">{s.connector_type}</span></td>
+              <td className="mono tiny trunc" style={{ maxWidth: 360 }}>{JSON.stringify(s.config)}</td><td className="small">{s.secret_ref || "—"}</td>
+              <td className="right"><Button size="sm" onClick={async () => { const r = await api.post(`data-sources/${s.id}/test`); toast(r.healthy ? "Connection OK" : `Failed: ${r.error}`, r.healthy ? "ok" : "err"); }}>Test</Button>{" "}
+                <Button size="sm" kind="primary" onClick={() => ingest(s)}>Ingest now</Button></td></tr>))}</tbody></table>
+        </Card>)}
       <Card pad={false}>
         {!rows?.length ? <Empty title="No datasets" icon={<Database />}>CSV, TSV, JSON, JSONL, Parquet, Avro, ORC, Excel and text are supported; databases, S3 and HTTP via connectors.</Empty> :
           <div className="table-wrap"><table className="table"><thead><tr><th>Dataset</th><th>Version</th><th>Rows</th><th>Columns</th><th>Format</th><th>Target</th><th>Validation</th><th>Digest</th><th>Created</th></tr></thead>
@@ -26,8 +41,43 @@ export function Datasets() {
                 <td className="mono tiny muted">{fmt.digest(d.digest)}</td><td className="tiny muted">{fmt.ago(d.created_at)}</td>
               </tr>))}</tbody></table></div>}
       </Card>
+      {srcOpen && <SourceModal onClose={() => { setSrcOpen(false); reloadSources(); }} />}
       {open && <UploadModal onClose={() => setOpen(false)} onDone={(d) => { setOpen(false); reload(); toast(`${d.name} v${d.version} → ${d.validation_status}`, d.validation_status === "FAIL" ? "err" : "ok"); nav(`/data/${d.id}`); }} />}
     </>
+  );
+}
+
+const SOURCE_TEMPLATES: Record<string, any> = {
+  sql: { url: "postgresql+psycopg://reader@db.internal:5432/warehouse", table: "public.customers", incremental_column: "updated_at" },
+  s3: { bucket: "datalake", key: "exports/customers.parquet", endpoint_url: "https://minio.internal:9000", access_key_id: "reader" },
+  http: { url: "https://exports.internal/customers.csv" },
+  file: { path: "/mnt/share/customers.csv" },
+};
+
+function SourceModal({ onClose }: { onClose: () => void }) {
+  const { project, toast } = useApp();
+  const [type, setType] = useState("sql");
+  const [name, setName] = useState("warehouse-customers");
+  const [config, setConfig] = useState(JSON.stringify(SOURCE_TEMPLATES.sql, null, 2));
+  const [secret, setSecret] = useState("");
+  const submit = async () => {
+    try {
+      await api.post("data-sources", { project_id: project.id, name, connector_type: type, config: JSON.parse(config), secret_ref: secret || null });
+      toast("Source connected"); onClose();
+    } catch (e: any) { toast(e.message, "err"); }
+  };
+  return (
+    <Modal wide title="Connect a data source" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" onClick={submit}>Connect</Button></>}>
+      <div className="grid g2">
+        <Field label="Connector"><select value={type} onChange={(e) => { setType(e.target.value); setConfig(JSON.stringify(SOURCE_TEMPLATES[e.target.value], null, 2)); }}>
+          <option value="sql">SQL database (PostgreSQL, SQL Server, Oracle, MySQL…)</option><option value="s3">Object storage (S3 / MinIO)</option>
+          <option value="http">HTTP(S) export</option><option value="file">File share / mounted path</option></select></Field>
+        <Field label="Name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      </div>
+      <Field label="Configuration" hint="never put passwords here"><textarea rows={7} value={config} onChange={(e) => setConfig(e.target.value)} /></Field>
+      <Field label="Credential" hint="secret:// reference — create it under Settings → Secrets"><input className="input" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="secret://warehouse-password" /></Field>
+      <div className="tiny muted">SQL sources with <span className="chip">incremental_column</span> ingest only new rows on each run. Schedule regular ingestion on the Automation page.</div>
+    </Modal>
   );
 }
 

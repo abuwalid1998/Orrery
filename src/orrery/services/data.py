@@ -39,6 +39,7 @@ def snapshot(db: Session, *, project_id: str, name: str, df: pd.DataFrame, origi
     if df.columns.duplicated().any():
         raise DataError("dataset has duplicate column names")
     df.columns = [str(c) for c in df.columns]
+    schema, profile = infer_schema(df), profile_dataframe(df)  # CPU-heavy work happens before taking DB locks
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "data.parquet"
         df.to_parquet(p, index=False)
@@ -47,7 +48,7 @@ def snapshot(db: Session, *, project_id: str, name: str, df: pd.DataFrame, origi
         version = next_version(db, project_id, name)
         uri = get_store().put_file(f"datasets/{project_id}/{name}/v{version}-{digest[7:19]}.parquet", p)
     ds = Dataset(project_id=project_id, name=name, version=version, source_id=source_id, original_format=original_format,
-                 artifact_uri=uri, digest=digest, schema_=infer_schema(df), profile=profile_dataframe(df),
+                 artifact_uri=uri, digest=digest, schema_=schema, profile=profile,
                  row_count=len(df), size_bytes=size, target_column=target_column, lineage=lineage or {},
                  description=description, created_by=actor.id)
     db.add(ds)

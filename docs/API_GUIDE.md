@@ -66,6 +66,8 @@ curl -s http://localhost:8600/inference/v1/deployments/churn/predict \
 | Testing | `GET/POST /shadow-tests` · `GET /shadow-tests/{id}/report` · `POST /shadow-tests/{id}/{pause\|resume\|stop\|promote}` · `GET/POST /scenario-suites` · `POST /scenario-suites/{id}/run` · `POST /deployments/{id}/synthetic-traffic` |
 | Monitoring | `GET /deployments/{id}/metrics` · `…/drift` · `…/quality` · `…/predictions` · `…/monitoring-profile` · `GET /reports/{kind}` · `GET /overview` |
 | Alerts | `GET/POST /alert-rules` · `PATCH/DELETE /alert-rules/{id}` · `POST /alert-rules/evaluate` · `GET /alerts` · `POST /alerts/{id}/{acknowledge\|resolve}` · `GET/POST /notification-channels` · `POST …/test` · `GET /notifications` · `POST /notifications/read-all` |
+| Automation | `GET/POST /schedules` · `PATCH/DELETE /schedules/{id}` · `POST /schedules/{id}/run` · `GET /schedules/{id}/runs` · `GET /cron/preview` · `PUT /deployments/{id}/rollout-policy` · `GET /deployments/{id}/canary-analysis` · `POST /deployments/{id}/replay` |
+| Governance | `GET /model-versions/{id}/card?fmt=json\|md\|html` · `PATCH /models/{id}/card` · `GET /reports/{kind}?fmt=html` |
 | Audit | `GET /audit-events` · `GET /audit-events/verify` · `GET /audit-events/export` |
 | Agent protocol | `POST /agents/register` · `POST /agent/heartbeat` · `POST /agent/jobs/claim` · `POST /agent/jobs/{id}/{log\|event\|complete\|fail}` · `GET/POST /agent/artifacts` · `GET /artifacts/signed` |
 | Inference | `POST /inference/v1/deployments/{name}/predict` · `…/batch` · `…/feedback` · `GET …/health` · `GET …/openapi.json` |

@@ -107,12 +107,19 @@ def apply_gates(metrics: dict[str, float], gates: list[dict[str, Any]], baseline
         name, op = g["metric"], g.get("op", ">=")
         value = metrics.get(name)
         threshold = g.get("threshold")
-        if g.get("relative_to") == "baseline" and baseline and name in baseline:
+        if g.get("relative_to") == "baseline" and not (baseline and name in baseline):
+            threshold = g.get("threshold")  # optional absolute fallback when no production baseline exists
+        elif g.get("relative_to") == "baseline":
             tol = float(g.get("tolerance", 0.0))
             threshold = baseline[name] - tol if op in (">", ">=") else baseline[name] + tol
-        if value is None or threshold is None:
+        if value is None:
             results.append({**g, "value": value, "threshold": threshold, "passed": False,
                             "message": f"metric '{name}' unavailable for this evaluation"})
+            continue
+        if threshold is None:
+            why = ("no production baseline to compare against — promote a version to production, or add an absolute "
+                   "'threshold' as a fallback") if g.get("relative_to") == "baseline" else "no threshold given"
+            results.append({**g, "value": value, "threshold": None, "passed": False, "message": f"{name}: {why}"})
             continue
         passed = OPS[op](float(value), float(threshold))
         results.append({**g, "value": value, "threshold": threshold, "passed": passed,

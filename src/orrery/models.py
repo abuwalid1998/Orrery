@@ -89,6 +89,7 @@ class ApiKey(Base):
     created_at: Mapped[datetime] = _ts()
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # --------------------------------------------------------------------------- workspace
@@ -276,6 +277,7 @@ class Model(Base):
     description: Mapped[str | None] = mapped_column(Text)
     aliases: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)  # alias -> model_version_id
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    card: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # engineer-authored model-card sections
     created_at: Mapped[datetime] = _ts()
 
 
@@ -313,6 +315,7 @@ class EvaluationRun(Base):
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _ts()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    post: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # follow-up actions (automation chains)
 
 
 # --------------------------------------------------------------------------- infrastructure
@@ -501,6 +504,47 @@ class ScenarioRun(Base):
     results: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = _ts()
+
+
+# --------------------------------------------------------------------------- automation
+
+
+class Schedule(Base):
+    """Cron- or event-triggered automation: pipelines, ingestion, scenario suites, controlled retraining."""
+
+    __tablename__ = "schedules"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("sch"))
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    action: Mapped[str] = mapped_column(String(20))  # pipeline | retrain | ingest | scenario
+    target_id: Mapped[str] = mapped_column(String(40))
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    trigger: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # {"type": "cron", "cron": ...} | {"type": "alert", ...}
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[str | None] = mapped_column(String(20))
+    created_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _ts()
+
+
+class ScheduleRun(Base):
+    __tablename__ = "schedule_runs"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("shr"))
+    schedule_id: Mapped[str] = mapped_column(ForeignKey("schedules.id"), index=True)
+    reason: Mapped[str] = mapped_column(String(200))  # cron | manual | alert:<id>
+    status: Mapped[str] = mapped_column(String(20))  # started | skipped | failed
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()
+
+
+class SchemaVersion(Base):
+    __tablename__ = "schema_version"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    app_version: Mapped[str] = mapped_column(String(40))
+    changes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    applied_at: Mapped[datetime] = _ts()
 
 
 # --------------------------------------------------------------------------- alerts

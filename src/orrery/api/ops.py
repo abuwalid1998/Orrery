@@ -314,7 +314,7 @@ def _csv(rows: list[dict[str, Any]], filename: str) -> Response:
 # ------------------------------------------------------------------------------ reports
 @router.get("/reports/{kind}", tags=["reports"])
 def report(kind: str, project_id: str, deployment_id: str | None = None, model_id: str | None = None,
-           window_s: int = 7 * 86400, fmt: str = Query("json", pattern="^(json|csv)$"),
+           window_s: int = 7 * 86400, fmt: str = Query("json", pattern="^(json|csv|html)$"),
            actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     project_for(db, actor, project_id)
     rows: list[dict[str, Any]] = []
@@ -376,6 +376,15 @@ def report(kind: str, project_id: str, deployment_id: str | None = None, model_i
         for r in rows:
             keys += [k for k in r if k not in keys]
         return _csv([{k: r.get(k) for k in keys} for r in rows], f"orrery-{kind}.csv")
+    if fmt == "html":
+        from fastapi.responses import HTMLResponse
+
+        from ..models import Project
+        from ..services.cards import report_html
+
+        p = db.get(Project, project_id)
+        title = kind.replace("-", " ").title() + " report"
+        return HTMLResponse(report_html(title, rows, f"Project {p.name} · window {window_s // 3600} h · print → Save as PDF"))
     return {"report": kind, "generated_at": utcnow().isoformat(), "window_s": window_s, "rows": rows}
 
 

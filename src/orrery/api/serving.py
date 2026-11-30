@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import audit, net
+from .. import audit
 from ..config import get_settings
 from ..db import get_db
 from ..deploy import manifests
@@ -30,7 +30,7 @@ from ..models import (
     TrainingRun,
 )
 from ..services import deployments as svc
-from ..services import monitoring
+from ..services import monitoring, testing
 from .common import ApiError, current_actor, fetch, project_for, serialize
 
 router = APIRouter()
@@ -133,6 +133,9 @@ class UpdateIn(BaseModel):
     skip_quality_gates: bool = False
     reason: str | None = None
     simulate_failure: bool = False
+    analysis: dict[str, Any] | None = Field(None, description=(
+        "canary only — automated analysis: auto_promote, auto_abort, bake_s, min_requests, "
+        "max_error_rate_delta, max_p95_ratio"))
 
 
 @router.post("/deployments/{dep_id}/update", status_code=202, tags=["deployments"])
@@ -143,7 +146,7 @@ def update_deployment(dep_id: str, body: UpdateIn, actor=Depends(current_actor),
         raise ApiError(400, "model_mismatch", "a deployment serves one model family; create a new deployment instead")
     rev = svc.update(db, actor, d, mv, strategy="rolling" if body.strategy == "blue_green" else body.strategy,
                      canary_weight=body.canary_weight, skip_quality_gates=body.skip_quality_gates, reason=body.reason,
-                     simulate_failure=body.simulate_failure)
+                     simulate_failure=body.simulate_failure, analysis=body.analysis)
     return serialize(rev)
 
 
@@ -424,52 +427,30 @@ def list_suites(project_id: str, actor=Depends(current_actor), db: Session = Dep
     return out
 
 
-def _call(dep: Deployment, payload: dict[str, Any]) -> tuple[int, dict[str, Any], float]:
-    from ..gateway import pick_instance
-
-    inst = pick_instance(dep)
-    if inst is None:
-        return 503, {"error": {"code": "unavailable", "message": "no healthy replica"}}, 0.0
-    r = net.post(f"{inst['url']}/v1/predict", json=payload, timeout=(dep.serving or {}).get("timeout_s", 30))
-    return r.status_code, r.json(), r.elapsed.total_seconds() * 1000
-
-
-def _matches(expected: Any, actual: Any, tol: float) -> bool:
-    if isinstance(expected, dict):
-        return isinstance(actual, dict) and all(_matches(v, actual.get(k), tol) for k, v in expected.items())
-    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)) and not isinstance(expected, bool):
-        return abs(float(expected) - float(actual)) <= tol
-    return str(expected) == str(actual)
-
-
 @router.post("/scenario-suites/{suite_id}/run", tags=["testing"])
 def run_suite(suite_id: str, body: dict[str, Any], actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     s = fetch(db, ScenarioSuite, suite_id, "scenario suite")
     project_for(db, actor, s.project_id)
     dep = _dep(db, actor, body["deployment_id"])
-    results = []
-    for sc in s.scenarios:
-        code, resp, ms = _call(dep, {"inputs": sc["input"], "request_id": f"scenario-{s.id}-{sc.get('name')}"})
-        expect_error = sc.get("expect_error")
-        if expect_error:
-            passed = code >= 400 and (expect_error is True or resp.get("error", {}).get("code") == expect_error)
-        else:
-            passed = code == 200 and _matches(sc.get("expect", {}), resp.get("outputs"), float(sc.get("tolerance", 0)))
-        if sc.get("max_latency_ms") and ms > float(sc["max_latency_ms"]):
-            passed = False
-        results.append({"name": sc.get("name"), "severity": sc.get("severity", "major"), "tags": sc.get("tags", []),
-                        "passed": passed, "status_code": code, "latency_ms": round(ms, 2), "expected": sc.get("expect"),
-                        "actual": resp.get("outputs", resp.get("error"))})
-    failed_critical = [r for r in results if not r["passed"] and r["severity"] == "critical"]
-    summary = {"total": len(results), "passed": sum(r["passed"] for r in results),
-               "failed": sum(not r["passed"] for r in results), "failed_critical": len(failed_critical)}
-    run = ScenarioRun(suite_id=s.id, deployment_id=dep.id, results=results, summary=summary,
-                      status="passed" if summary["failed"] == 0 else "failed")
-    db.add(run)
-    db.flush()
-    audit.record(db, actor, "scenario_suite.run", "scenario_suite", s.id, project_id=s.project_id,
-                 result="success" if run.status == "passed" else "failure", details={"deployment": dep.name, **summary})
-    return serialize(run)
+    return serialize(testing.execute_suite(db, actor, s, dep))
+
+
+class ReplayIn(BaseModel):
+    source_deployment_id: str | None = Field(None, description="defaults to the target deployment itself")
+    window_s: int = Field(3600, ge=60, le=30 * 86400)
+    limit: int = Field(200, ge=1, le=5000)
+
+
+@router.post("/deployments/{dep_id}/replay", tags=["testing"])
+def replay(dep_id: str, body: ReplayIn | None = None, actor=Depends(current_actor),
+           db: Session = Depends(get_db, scope="function")):
+    """Deterministic replay of captured production requests against this deployment (FR-SH-07)."""
+    body = body or ReplayIn()
+    target = _dep(db, actor, dep_id)
+    source = _dep(db, actor, body.source_deployment_id) if body.source_deployment_id else target
+    if source.project_id != target.project_id:
+        raise ApiError(400, "cross_project", "source and target must be in the same project")
+    return testing.replay(db, actor, target, source, window_s=body.window_s, limit=body.limit)
 
 
 # ------------------------------------------------------------------------------ synthetic traffic

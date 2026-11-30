@@ -161,6 +161,9 @@ def _train_done(db: Session, job: Job, result: dict[str, Any]) -> None:
         mv = register_version(db, audit.SYSTEM, model, artifact_uri=run.artifact_uri, digest=run.artifact_digest,
                               manifest=manifest, run=run)
         run.model_version_id = mv.id
+    from .automation import after_training
+
+    after_training(db, run)
     notify(db, run.project_id, "training.succeeded", f"Training run {run.name or run.id} succeeded",
            f"Template {run.template}; test metrics: " + ", ".join(f"{k}={v:.4f}" for k, v in list(run.metrics.items())[:4]),
            link=f"/runs/{run.id}")
@@ -273,9 +276,16 @@ def start_evaluation(db: Session, actor: audit.Actor, mv: ModelVersion, dataset:
     db.add(ev)
     db.flush()
     target = (mv.lineage.get("manifest") or {}).get("target") or dataset.target_column
-    job = jobs.enqueue(db, "evaluate", environment_id or default_environment(db).id,
-                       {"evaluation_id": ev.id, "model_uri": mv.artifact_uri, "model_digest": mv.digest,
-                        "dataset_uri": dataset.artifact_uri, "target": target, "split": split},
+    payload = {"evaluation_id": ev.id, "model_uri": mv.artifact_uri, "model_digest": mv.digest,
+               "dataset_uri": dataset.artifact_uri, "target": target, "split": split}
+    prod_id = (model.aliases or {}).get("production")
+    if prod_id and prod_id != mv.id and any(g.get("relative_to") == "baseline" for g in gates):
+        prod = db.get(ModelVersion, prod_id)
+        # Champion/challenger: score the production model on the *same* data in the same job, so relative
+        # gates compare like with like (never candidate-on-eval-set vs. champion-on-its-own-holdout).
+        payload |= {"baseline_model_version_id": prod.id, "baseline_model_uri": prod.artifact_uri,
+                    "baseline_model_digest": prod.digest}
+    job = jobs.enqueue(db, "evaluate", environment_id or default_environment(db).id, payload,
                        project_id=model.project_id, created_by=actor.id)
     ev.job_id = job.id
     ev.status = "running"
@@ -290,10 +300,17 @@ def _eval_done(db: Session, job: Job, result: dict[str, Any]) -> None:
     mv = db.get(ModelVersion, ev.model_version_id)
     model = db.get(Model, mv.model_id)
     baseline = None
-    prod_id = (model.aliases or {}).get("production")
-    if prod_id and prod_id != mv.id:
-        prod = db.get(ModelVersion, prod_id)
-        baseline = {k.removeprefix("test_"): v for k, v in (prod.metrics or {}).items()} if prod else None
+    if (result.get("baseline") or {}).get("metrics"):
+        baseline = result["baseline"]["metrics"]  # champion scored on the same evaluation data
+        result["baseline"]["model_version_id"] = job.payload.get("baseline_model_version_id")
+        result["baseline_source"] = "production model evaluated on the same dataset"
+    else:
+        prod_id = (model.aliases or {}).get("production")
+        if prod_id and prod_id != mv.id:
+            prod = db.get(ModelVersion, prod_id)
+            if prod:
+                baseline = {k.removeprefix("test_"): v for k, v in (prod.metrics or {}).items()}
+                result["baseline_source"] = "production model's training-holdout metrics (fallback)"
     passed, gate_results = apply_gates(result.get("metrics", {}), ev.gates, baseline)
     ev.metrics = result
     ev.gate_results = gate_results
@@ -308,6 +325,9 @@ def _eval_done(db: Session, job: Job, result: dict[str, Any]) -> None:
            f"{model.name} v{mv.version} quality gates {'PASSED' if passed else 'FAILED'}",
            "\n".join(g["message"] for g in gate_results) or "no gates configured",
            severity="info" if passed else "warning", link=f"/models/{model.id}")
+    from .automation import after_evaluation
+
+    after_evaluation(db, ev, passed)
 
 
 @jobs.on_fail("evaluate")

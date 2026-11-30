@@ -193,7 +193,21 @@ with `fmt=json|csv`, filterable by project/deployment/model/window. PDF export i
 
 ---
 
-## 3. Items intentionally deferred (unchanged from v1.0 scope)
+## 3. v0.2 enhancements ("Autopilot")
+
+| # | Enhancement | Spec link |
+|---|---|---|
+| E-21 | **Schedules & triggers.** Cron (UTC) and alert-driven automation of pipelines, ingestion, scenario suites and retraining. Due schedules advance `next_run_at` *before* firing, so a retry can never double-fire. Alert triggers have a cooldown that is stamped before execution, so re-entrant alerts cannot loop. | FR-FE-06, FR-DATA-05, Phase 3 |
+| E-22 | **Controlled retraining chain.** Retrain on the latest dataset version → mandatory validation gate → quality gates (absolute or relative to production) → optional gated rollout. Automatic deployment **requires** gates, honouring BRD §2.3 ("no automatic retraining and promotion without configurable quality gates"). Chain failures never turn a successful run into a failed one: they are isolated in savepoints. | §2.3, §2.4 step 5 |
+| E-23 | **Canary analysis.** Canary and baseline revisions are compared on live traffic since rollout: error-rate delta, p95 ratio, minimum sample size and bake time. Verdicts are `observing → healthy → pass` or `fail`, with auto-promote and auto-abort, and the analysis state is visible in the console. | FR-SH-08/09, §11.2 |
+| E-24 | **Auto-rollback policy.** Per-deployment limits apply within a time window after rollout. The rollback is itself a new, audited revision and is never re-triggered on rollback revisions, which prevents rollback loops. | §11.3, Phase 3 |
+| E-25 | **Deterministic replay.** Captured requests are replayed oldest-first. Payloads tokenised by privacy masking are skipped, never sent. Results are logged under role `replay` and excluded from service metrics. | FR-SH-07, §12.4 |
+| E-26 | **Model cards.** Generated documentation with auto-detected limitations: validation findings, small data, class imbalance, live drift, and online-vs-offline quality gaps. Authored sections cover intended use, out-of-scope uses and ethics. Rendered as HTML (print → PDF), Markdown or JSON. | BO-05, §15 |
+| E-27 | **Backups & schema upgrades.** Online-consistent SQLite backups. Restore rewrites artifact URIs when the home moves. Additive, audited schema upgrades at start-up. | NFR-14, NFR-10 |
+| E-28 | **Credential hygiene.** API key expiry with lifetime-preserving rotation, plus CSP/HSTS/Permissions-Policy headers. | §12.1, §12.3 |
+| E-29 | **SQLite correctness under concurrency.** `BEGIN IMMEDIATE` transactions, and no database locks held across network calls. | NFR-04 |
+
+## 4. Items intentionally deferred (unchanged from v1.0 scope)
 Multi-tenant billing, fine-grained RBAC and approval workflows (the data model is ready),
 enterprise SSO (OIDC), Temporal/Argo adapters, gRPC and streaming inference, distributed
 training, and Hugging Face fine-tuning. See the [roadmap](../README.md#roadmap).

@@ -1,5 +1,5 @@
 import {
-  Activity, Bell, Boxes, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
+  Activity, Bell, Boxes, CalendarClock, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
   ScrollText, Settings, ShieldCheck, Siren, Sun, Telescope, Workflow,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -19,6 +19,7 @@ import Environments from "./pages/Environments";
 import { DeploymentDetail, Deployments } from "./pages/Deployments";
 import Monitoring from "./pages/Monitoring";
 import Testing from "./pages/Testing";
+import Automation from "./pages/Automation";
 import Alerts from "./pages/Alerts";
 import Audit from "./pages/Audit";
 import SettingsPage from "./pages/Settings";
@@ -28,7 +29,7 @@ const NAV: { section: string; items: [string, string, any][] }[] = [
   { section: "Build", items: [["/data", "Data & Datasets", Database], ["/pipelines", "Pipelines", Workflow],
     ["/training", "Training Jobs", Cpu], ["/experiments", "Experiments", FlaskConical], ["/models", "Model Registry", Boxes]] },
   { section: "Operate", items: [["/environments", "Environments", GitBranch], ["/deployments", "Deployments", Rocket],
-    ["/monitoring", "Monitoring", Activity], ["/testing", "Shadow & Testing", Telescope]] },
+    ["/monitoring", "Monitoring", Activity], ["/testing", "Shadow & Testing", Telescope], ["/automation", "Automation", CalendarClock]] },
   { section: "Govern", items: [["/alerts", "Alerts & Notifications", Siren], ["/audit", "Audit Logs", ScrollText],
     ["/settings", "Settings", Settings]] },
 ];
@@ -109,6 +110,7 @@ function Shell() {
             <Route path="/deployments/:id" element={<DeploymentDetail />} />
             <Route path="/monitoring" element={<Monitoring />} />
             <Route path="/testing" element={<Testing />} />
+            <Route path="/automation" element={<Automation />} />
             <Route path="/alerts" element={<Alerts />} />
             <Route path="/audit" element={<Audit />} />
             <Route path="/settings" element={<SettingsPage />} />

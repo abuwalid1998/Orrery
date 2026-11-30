@@ -41,6 +41,7 @@ class ApiKeyIn(BaseModel):
     name: str
     project_id: str | None = None
     scopes: list[str] = Field(default_factory=lambda: ["inference"])
+    expires_in_days: int | None = Field(None, ge=1, le=3650, description="optional expiry; rotate before it lapses")
 
 
 def create_session(db: Session, user: User, request: Request) -> tuple[str, UserSession]:
@@ -154,11 +155,13 @@ def create_key(body: ApiKeyIn, actor: audit.Actor = Depends(current_actor), db: 
         project_for(db, actor, body.project_id)
     key, prefix, digest = new_api_key()
     k = ApiKey(name=body.name, prefix=prefix, key_hash=digest, project_id=body.project_id, scopes=body.scopes,
-               created_by=actor.id)
+               created_by=actor.id,
+               expires_at=utcnow() + timedelta(days=body.expires_in_days) if body.expires_in_days else None)
     db.add(k)
     db.flush()
     audit.record(db, actor, "api_key.created", "api_key", k.id, project_id=body.project_id,
-                 details={"name": body.name, "scopes": body.scopes, "prefix": prefix})
+                 details={"name": body.name, "scopes": body.scopes, "prefix": prefix,
+                          "expires_at": k.expires_at.isoformat() if k.expires_at else None})
     return serialize(k) | {"key": key, "note": "Store this key now — it is shown only once."}
 
 
@@ -179,8 +182,9 @@ def rotate_key(key_id: str, actor: audit.Actor = Depends(current_actor), db: Ses
         raise not_found("api key")
     old.revoked_at = utcnow()
     key, prefix, digest = new_api_key()
+    lifetime = (old.expires_at - old.created_at) if old.expires_at and old.created_at else None
     k = ApiKey(name=old.name, prefix=prefix, key_hash=digest, project_id=old.project_id, scopes=old.scopes,
-               created_by=actor.id)
+               created_by=actor.id, expires_at=utcnow() + lifetime if lifetime else None)
     db.add(k)
     db.flush()
     audit.record(db, actor, "api_key.rotated", "api_key", k.id, project_id=k.project_id, details={"replaces": old.id})

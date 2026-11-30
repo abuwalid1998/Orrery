@@ -96,6 +96,16 @@ calls that should never leave the machine. The test suite runs behind a proxy th
 
 If a public control-plane hostname must also bypass the proxy, add it to `NO_PROXY`.
 
+## Upgrades & backups
+
+- **Upgrades** are automatic. On start-up Orrery creates missing tables and adds missing columns. It never drops or
+  narrows anything, and every upgrade is recorded in `schema_version` and the audit trail. To upgrade:
+  `pip install -U "git+https://github.com/abuwalid1998/Orrery.git"`, then restart.
+- **Backups (laptop/VM installs):** `orrery backup` writes a `.tar.gz` with an online-consistent database
+  snapshot, all artifacts and the instance key. It is safe to run while Orrery is serving. Treat the file like a
+  credential. To restore, stop Orrery and run `orrery restore orrery-backup-….tar.gz [--home DIR] [--force]`.
+- **PostgreSQL / S3 installs:** use `pg_dump`/PITR and bucket versioning (see below).
+
 ## Operations
 
 - **Backups:** PostgreSQL (PITR recommended: RPO 15 min target) and the artifact bucket (versioning on).

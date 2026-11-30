@@ -10,9 +10,10 @@ export default function Testing() {
   return (
     <>
       <PageHead title="Shadow & Testing" sub="Shadow traffic never affects user responses; canary does. Fuzz, synthetic, replay and labeled evaluation are distinct — random inputs test robustness, not quality." />
-      <Tabs tabs={["Shadow deployments", "Scenario suites", "Synthetic traffic"]} active={tab} onChange={setTab} />
+      <Tabs tabs={["Shadow deployments", "Scenario suites", "Replay", "Synthetic traffic"]} active={tab} onChange={setTab} />
       {tab === "Shadow deployments" && <Shadows />}
       {tab === "Scenario suites" && <Suites />}
+      {tab === "Replay" && <Replay />}
       {tab === "Synthetic traffic" && <Synthetic />}
     </>
   );
@@ -117,6 +118,50 @@ function Suites() {
           <Field label="Scenarios" hint="input · expect (partial match) · tolerance · expect_error · max_latency_ms · severity · tags"><textarea rows={14} value={body} onChange={(e) => setBody(e.target.value)} /></Field>
         </Modal>)}
     </>
+  );
+}
+
+function Replay() {
+  const { project, toast } = useApp();
+  const [deps] = useFetch<any[]>(project ? `deployments?project_id=${project.id}` : null);
+  const [source, setSource] = useState("");
+  const [target, setTarget] = useState("");
+  const [hours, setHours] = useState(24);
+  const [limit, setLimit] = useState(200);
+  const [res, setRes] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try { setRes(await api.post(`deployments/${target || deps?.[0]?.id}/replay`, { source_deployment_id: source || null, window_s: hours * 3600, limit })); }
+    catch (e: any) { toast(e.message, "err"); } finally { setBusy(false); }
+  };
+  return (
+    <div className="grid g2">
+      <Card title="Replay production traffic" sub="re-send captured requests, oldest first, to a target deployment and compare answers (FR-SH-07)">
+        <div className="stack">
+          <Field label="Source of captured traffic"><select value={source} onChange={(e) => setSource(e.target.value)}><option value="">same as target</option>{(deps || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
+          <Field label="Replay against"><select value={target} onChange={(e) => setTarget(e.target.value)}>{(deps || []).map((d) => <option key={d.id} value={d.id}>{d.name} (v{d.model_version})</option>)}</select></Field>
+          <div className="grid g2">
+            <Field label={`Window: last ${hours} h`}><input type="range" min={1} max={168} value={hours} onChange={(e) => setHours(Number(e.target.value))} /></Field>
+            <Field label="Max requests"><input className="input" type="number" value={limit} onChange={(e) => setLimit(Number(e.target.value))} /></Field>
+          </div>
+          <Button kind="primary" icon={<Play />} disabled={busy} onClick={run}>{busy ? "Replaying…" : "Replay"}</Button>
+          <div className="tiny muted">Only requests captured under the privacy policy are replayable; masked (tokenised) payloads are skipped.</div>
+        </div>
+      </Card>
+      <Card title="Replay report">{!res ? <Empty title="No replay yet" /> : <>
+        <div className="grid g4 mb">
+          <div><div className="tiny muted">REPLAYED</div><div style={{ fontSize: 22, fontWeight: 600 }}>{res.replayed}</div></div>
+          <div><div className="tiny muted">AGREEMENT</div><div style={{ fontSize: 22, fontWeight: 600, color: "var(--brass)" }}>{fmt.pct(res.agreement_rate)}</div></div>
+          <div><div className="tiny muted">ERRORS</div><div style={{ fontSize: 22, fontWeight: 600 }}>{res.errors}</div></div>
+          <div><div className="tiny muted">SKIPPED</div><div style={{ fontSize: 22, fontWeight: 600 }}>{res.skipped_masked}</div></div>
+        </div>
+        <KV items={[["Source → target", `${res.source} → ${res.target}`], ["Mean |Δ| / max", `${fmt.num(res.output_difference.mean, 4)} / ${fmt.num(res.output_difference.max, 4)}`],
+          ["p50 original / replayed", `${fmt.ms(res.latency_ms.original_p50)} / ${fmt.ms(res.latency_ms.replayed_p50)}`]]} />
+        {res.disagreements?.length > 0 && <table className="table mt"><thead><tr><th>Request</th><th>Original</th><th>Replayed</th></tr></thead><tbody>
+          {res.disagreements.map((x: any) => <tr key={x.request_id}><td className="mono tiny">{fmt.short(x.request_id, 18)}</td><td>{String(x.original)}</td><td>{String(x.replayed)}</td></tr>)}</tbody></table>}
+        <div className="small muted mt">{res.note}</div></>}</Card>
+    </div>
   );
 }
 

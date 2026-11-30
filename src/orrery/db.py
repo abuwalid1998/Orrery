@@ -37,6 +37,15 @@ def get_engine() -> Engine:
                 cur.execute("PRAGMA foreign_keys=ON")
                 cur.execute("PRAGMA busy_timeout=30000")
                 cur.close()
+                # Let SQLAlchemy (not pysqlite) control transactions so we can BEGIN IMMEDIATE below.
+                dbapi_conn.isolation_level = None
+
+            @event.listens_for(_engine, "begin")
+            def _sqlite_begin_immediate(conn):  # pragma: no cover - trivial
+                # Take the write lock up front. A deferred transaction that reads and later writes fails with
+                # "database is locked" (no busy wait) if another connection committed in between — a race the
+                # control loops, agents and gateway would otherwise hit. Waiting writers honour busy_timeout.
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
 
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, future=True)
     return _engine
@@ -46,10 +55,11 @@ def is_postgres() -> bool:
     return get_engine().dialect.name == "postgresql"
 
 
-def init_db() -> None:
-    from . import models  # noqa: F401  (register tables)
+def init_db() -> list[str]:
+    """Create or upgrade the schema (additive and idempotent; see ``orrery.migrate``)."""
+    from .migrate import upgrade
 
-    Base.metadata.create_all(get_engine())
+    return upgrade(get_engine())
 
 
 def reset_engine() -> None:

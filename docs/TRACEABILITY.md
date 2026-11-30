@@ -11,18 +11,18 @@ Status key: ✅ implemented & tested · 🟢 implemented · 🟡 partial · 🗺
 | FR-DATA-01 | CSV/TSV/JSON/JSONL/Parquet/Avro*/ORC/Excel/text upload | ✅ | `data/connectors.py` (*Avro needs `fastavro`) |
 | FR-DATA-02 | Image/audio/video adapters | 🗺️ | connector registry seam |
 | FR-DATA-03/04 | Relational DB / object storage connectors | 🟢 | `sql`, `s3`, `http`, `file` connectors |
-| FR-DATA-05 | Scheduled/event-triggered ingestion | 🟡 | `POST /datasets/ingest` (trigger externally) |
+| FR-DATA-05 | Scheduled/event-triggered ingestion | ✅ | `ingest` schedules (cron/alert) — `services/automation.py` |
 | FR-DATA-06 | Streaming connectors | 🗺️ | |
 | FR-DATA-07 | Source metadata, schema, refresh config | 🟢 | `DataSource` |
 | FR-DATA-08 | Incremental ingestion | 🟢 | `SQLConnector.read_incremental` (cursor persisted) |
 | FR-DATA-09 | Versioned immutable snapshots | ✅ | content-addressed Parquet, AT-01 |
 | FR-DATA-10 | Lineage source → transforms → run → model | ✅ | `lineage` on datasets/versions, `test_pipeline_produces_versioned_lineage` |
 | FR-DATA-11 | Preview, profiling, schema inspection | 🟢 | `/datasets/{id}/preview`, profiles |
-| FR-DATA-12 | Retention/deletion policies | 🟡 | telemetry retention; dataset deletion 🗺️ |
+| FR-DATA-12 | Retention/deletion policies | 🟡 | telemetry retention; backups (`orrery backup`); dataset deletion 🗺️ |
 | Validation gate | PASS / PASS_WITH_WARNINGS / FAIL, remediation, blocking, audited override | ✅ | `data/validation.py`, AT-02 |
 | FR-FE-01..08 | Reusable DAG pipelines, config-as-code, versioned, run on agents, step logs | ✅ | `data/transforms.py`, `services/lifecycle.py` |
 | FR-FE-02 (visual) | Visual composition | 🟡 | DAG visualisation; editing is code-first |
-| FR-FE-06 | Scheduled pipelines | 🗺️ | |
+| FR-FE-06 | Scheduled & event-triggered pipelines | ✅ | `pipeline` schedules, `test_due_cron_schedule_fires_pipeline` |
 | FR-TRAIN-01..03 | Templates/custom code, local/remote/cluster, resource limits | ✅ | AT-03, AT-04 |
 | FR-TRAIN-04 | sklearn, XGBoost, LightGBM, PyTorch, TF, HF via adapters | 🟡 | sklearn/XGB/LGBM/PyTorch ✅; TF/HF 🗺️ |
 | FR-TRAIN-05 | LoRA/QLoRA fine-tuning | 🗺️ | |
@@ -51,13 +51,14 @@ Status key: ✅ implemented & tested · 🟢 implemented · 🟡 partial · 🗺
 | FR-MON-05 | Feature & prediction drift | ✅ | PSI per feature + prediction PSI |
 | FR-MON-06 | Quality with delayed labels | ✅ | feedback API |
 | FR-MON-07/08/10 | Thresholds, time-window reports, multi-level views | 🟢 | |
-| FR-MON-09 | CSV & PDF export | 🟡 | CSV ✅, PDF 🗺️ |
+| FR-MON-09 | CSV & PDF export | ✅ | CSV + print-ready HTML (`fmt=html` → Save as PDF); model cards |
 | FR-MON-11 | Sampling & retention | 🟢 | `ORRERY_PAYLOAD_SAMPLE_RATE`, `TELEMETRY_RETENTION_DAYS` |
 | FR-MON-12 | Correlation of predictions/logs/deployments | 🟢 | request & correlation IDs |
 | FR-SH-01/02/05/06 | Shadow deploy, sampled mirroring, comparison, latency/errors | ✅ | AT-13/14 |
 | FR-SH-03/04 | Synthetic/fuzz traffic, scenario suites | ✅ | `/synthetic-traffic` |
-| FR-SH-07 | Deterministic replay | 🗺️ | (prediction logs already captured) |
-| FR-SH-08/09 | Canary & A/B; stop/pause/promote | 🟢 | |
+| FR-SH-07 | Deterministic replay | ✅ | `POST /deployments/{id}/replay`, `test_replay_captured_traffic` |
+| FR-SH-08/09 | Canary & A/B; stop/pause/promote on thresholds | ✅ | canary analysis auto-promote/abort, `test_retrain_chain_evaluates_gates_and_canary_auto_promotes` |
+| Phase 3 | Retraining triggers, automated rollback policies | ✅ | `test_auto_rollback_when_new_revision_errors`, `test_alert_triggers_scenario_schedule` |
 | FR-AL-01..04/07 | Deployment events, health, thresholds, email + in-app, history/ack | ✅ | AT-11 |
 | FR-AL-05/06 | Webhook/Slack/Teams; severity, dedup, cooldown | 🟢 | escalation 🗺️ |
 | §3.12 Audit | Every significant operation with full context; append-only; SIEM export | ✅ | AT-15, hash chain |
@@ -79,7 +80,7 @@ Status key: ✅ implemented & tested · 🟢 implemented · 🟡 partial · 🗺
 | NFR-11 Data governance | 🟡 | lineage, PII scan, masking; deletion workflows 🗺️ |
 | NFR-12 Reproducibility | ✅ | data/code digests, params, seed, env, libraries |
 | NFR-13 Interoperability | 🟢 | Parquet, JSON Schema, OpenAPI, ONNX flavor |
-| NFR-14 DR | 🟡 | stateless services + PostgreSQL/S3 backups (runbook in DEPLOYMENT.md) |
+| NFR-14 DR | 🟢 | `orrery backup/restore` (SQLite); PostgreSQL/S3 native backups; automatic additive schema upgrades |
 | NFR-15 Auditability | ✅ | hash-chained, verifiable |
 
 ## Acceptance scenarios (all automated in `tests/test_acceptance.py`)

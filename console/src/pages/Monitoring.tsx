@@ -18,7 +18,8 @@ export default function Monitoring() {
       <PageHead title="Monitoring & Reports" sub="Per-model, per-version and platform-wide views. Offline evaluation, online label-backed metrics and proxy indicators are always kept apart." />
       <div className="grid g3 mb">{(deps || []).filter((d) => d.status !== "deleted").map((d) => <DepTile key={d.id} d={d} />)}
         {!deps?.length && <Card><Empty title="No deployments to monitor" icon={<Activity />} /></Card>}</div>
-      <Card title="Reports" pad={false} actions={project && <a className="btn sm" href={`/api/v1/reports/${rep}?project_id=${project.id}&fmt=csv`}><Download />CSV</a>}>
+      <Card title="Reports" pad={false} actions={project && <><a className="btn sm" href={`/api/v1/reports/${rep}?project_id=${project.id}&fmt=html`} target="_blank" rel="noreferrer">Printable / PDF</a>
+          <a className="btn sm" href={`/api/v1/reports/${rep}?project_id=${project.id}&fmt=csv`}><Download />CSV</a></>}>
         <div className="card-pad" style={{ paddingBottom: 0 }}><Tabs tabs={REPORTS.map((r) => r[1])} active={REPORTS.find((r) => r[0] === rep)![1]} onChange={(t) => setRep(REPORTS.find((r) => r[1] === t)![0])} /></div>
         {report && (report.rows.length === 0 ? <Empty title="No data yet" /> : (
           <div className="table-wrap"><table className="table"><thead><tr>{Object.keys(report.rows.reduce((a: any, r: any) => ({ ...a, ...r }), {})).map((k) => <th key={k}>{k.replace(/_/g, " ")}</th>)}</tr></thead>

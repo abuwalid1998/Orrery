@@ -63,6 +63,7 @@ export function DeploymentDetail() {
           <Button size="sm" kind="primary" onClick={() => act(() => api.post(`deployments/${id}/canary/promote`, {}), "Canary promoted")}>Promote</Button>
           <Button size="sm" kind="danger" onClick={() => act(() => api.post(`deployments/${id}/canary/abort`, {}), "Canary aborted")}>Abort</Button>
         </div>)}
+      {d.strategy?.type === "canary" && d.strategy.analysis && <CanaryAnalysis d={d} />}
       <Tabs tabs={["Live metrics", "Drift & quality", "Revisions", "Integrate", "Predictions", "Playground", "Configuration"]} active={tab} onChange={setTab} />
       {tab === "Live metrics" && (
         <>
@@ -71,7 +72,7 @@ export function DeploymentDetail() {
             <Kpi label="Requests" value={fmt.num(s.requests, 0)} delta={`${fmt.num(s.request_rate, 2)} req/s · ${s.client_errors} rejected`} icon={<Gauge />} />
             <Kpi label="Latency p50 / p95 / p99" value={fmt.ms(s.p95_latency_ms)} delta={`${fmt.ms(s.p50_latency_ms)} · ${fmt.ms(s.p99_latency_ms)}`} icon={<Gauge />} />
             <Kpi label="Errors · timeouts" value={fmt.pct(s.error_rate, 2)} delta={`${s.server_errors} 5xx · ${s.timeouts} timeouts`} icon={<Gauge />} />
-            <div className="card kpi row"><Donut value={s.availability ?? 0} label={`${healthy}/${d.replicas}`} /><div><div className="label">Availability</div><div className="delta">CPU {fmt.num(s.cpu_percent, 1)}% · {fmt.num(s.memory_mb, 0)} MB · {s.restarts} restarts</div></div></div>
+            <div className="card kpi row"><Donut value={s.availability ?? 0} label={`${healthy}/${(d.instances || []).length || d.replicas}`} /><div><div className="label">Availability</div><div className="delta">CPU {fmt.num(s.cpu_percent, 1)}% · {fmt.num(s.memory_mb, 0)} MB · {s.restarts} restarts</div></div></div>
           </div>}
           {m && <div className="grid g2">
             <Card title="Throughput" actions={<Legend items={[{ name: "req/s", color: "var(--brass)" }, { name: "error rate", color: "var(--red)" }]} />}>
@@ -182,6 +183,7 @@ function Config({ d, reload }: { d: any; reload: () => void }) {
   const { toast } = useApp();
   const [auto, setAuto] = useState(JSON.stringify(d.autoscaling?.enabled ? d.autoscaling : { enabled: true, min_replicas: 1, max_replicas: 4, target_rps_per_replica: 20, target_p95_latency_ms: 250, scale_up_cooldown_s: 60, scale_down_cooldown_s: 300 }, null, 2));
   const [res, setRes] = useState(JSON.stringify(d.resources || {}, null, 2));
+  const [policy, setPolicy] = useState(JSON.stringify(d.serving?.auto_rollback || { enabled: true, max_error_rate: 0.05, max_p95_ms: 500, window_s: 300, min_requests: 20, within_s: 3600 }, null, 2));
   return (
     <div className="grid g2">
       <Card title="Autoscaling policy" sub="horizontal: replicas follow request rate & latency within min/max; Kubernetes deployments use an HPA"
@@ -190,8 +192,32 @@ function Config({ d, reload }: { d: any; reload: () => void }) {
       <Card title="Resources" sub="vertical scaling — rolls out as a new revision (restart)"
         actions={<Button size="sm" onClick={async () => { try { await api.post(`deployments/${d.id}/resources`, { resources: JSON.parse(res) }); toast("Resize rolling out"); reload(); } catch (e: any) { toast(e.message, "err"); } }}>Apply</Button>}>
         <textarea rows={6} value={res} onChange={(e) => setRes(e.target.value)} />
-        <div className="mt"><KV items={[["Serving", <span className="mono tiny">{JSON.stringify(d.serving)}</span>], ["Auth required", String(d.auth_required)], ["Contract", d.contract?.contract_version], ["Created", fmt.date(d.created_at)]]} /></div>
+        <div className="mt"><KV items={[["Serving", <span className="mono tiny">{JSON.stringify({ ...d.serving, auto_rollback: undefined })}</span>], ["Auth required", String(d.auth_required)], ["Contract", d.contract?.contract_version], ["Created", fmt.date(d.created_at)]]} /></div>
       </Card>
+      <Card title="Automatic rollback policy" sub="if a newly rolled-out revision breaches these limits within `within_s`, Orrery rolls back to the previous healthy revision"
+        actions={<Button size="sm" kind="primary" onClick={async () => { try { await api.put(`deployments/${d.id}/rollout-policy`, { auto_rollback: JSON.parse(policy) }); toast("Rollback policy saved"); reload(); } catch (e: any) { toast(e.message, "err"); } }}>Save</Button>}>
+        <textarea rows={9} value={policy} onChange={(e) => setPolicy(e.target.value)} />
+        <div className="small muted mt">Status: {d.serving?.auto_rollback?.enabled ? <Badge tone="green">armed</Badge> : <Badge>off</Badge>}</div>
+      </Card>
+    </div>
+  );
+}
+
+function CanaryAnalysis({ d }: { d: any }) {
+  const [a] = useFetch<any>(`deployments/${d.id}/canary-analysis`, 5000);
+  const r = a?.result;
+  if (!r) return null;
+  const cfg = a.config || {};
+  const tone = r.verdict === "fail" ? "red" : r.verdict === "pass" ? "green" : r.verdict === "healthy" ? "blue" : "";
+  return (
+    <div className="card card-pad mb">
+      <div className="row wrap"><b>Automatic canary analysis</b><Badge tone={tone} pulse={r.verdict === "observing" || r.verdict === "healthy"}>{r.verdict}</Badge>
+        <span className="small muted">baked {Math.round(r.elapsed_s / 60)} / {Math.round((cfg.bake_s ?? 900) / 60)} min · needs ≥ {cfg.min_requests} canary requests ·
+          aborts if error rate +{((cfg.max_error_rate_delta ?? 0.02) * 100).toFixed(1)} pts or p95 × {cfg.max_p95_ratio}</span></div>
+      <table className="table mt"><thead><tr><th></th><th>Requests</th><th>Error rate</th><th>p95</th></tr></thead><tbody>
+        {["canary", "baseline"].map((k) => <tr key={k}><td><Badge tone={k === "canary" ? "blue" : "brass"}>{k}</Badge></td><td>{r[k].requests}</td><td>{fmt.pct(r[k].error_rate, 2)}</td><td>{fmt.ms(r[k].p95_latency_ms)}</td></tr>)}
+      </tbody></table>
+      {r.reasons?.length > 0 && <div className="small" style={{ color: "var(--red)" }}>{r.reasons.join(" · ")}</div>}
     </div>
   );
 }
@@ -215,13 +241,24 @@ function UpdateModal({ d, onClose }: { d: any; onClose: () => void }) {
   const [strategy, setStrategy] = useState("rolling");
   const [weight, setWeight] = useState(10);
   const [skip, setSkip] = useState(false);
+  const [auto, setAuto] = useState(true);
+  const [bake, setBake] = useState(15);
+  const [minReq, setMinReq] = useState(50);
   return (
     <Modal title={`Roll out a new version to ${d.name}`} onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" onClick={async () => {
-      try { await api.post(`deployments/${d.id}/update`, { model_version_id: mv || versions?.[0]?.id, strategy, canary_weight: weight, skip_quality_gates: skip, reason: skip ? "console override" : null }); toast("Rollout started"); onClose(); }
+      try {
+        await api.post(`deployments/${d.id}/update`, { model_version_id: mv || versions?.[0]?.id, strategy, canary_weight: weight, skip_quality_gates: skip,
+          reason: skip ? "console override" : null, analysis: strategy === "canary" && auto ? { bake_s: bake * 60, min_requests: minReq } : null });
+        toast("Rollout started"); onClose();
+      }
       catch (e: any) { toast(e.message, "err"); } }}>Start rollout</Button></>}>
       <Field label="Model version"><select value={mv} onChange={(e) => setMv(e.target.value)}>{(versions || []).map((v) => <option key={v.id} value={v.id}>v{v.version} · {v.stage}</option>)}</select></Field>
       <Field label="Strategy"><select value={strategy} onChange={(e) => setStrategy(e.target.value)}><option value="rolling">rolling (start new, verify, retire old)</option><option value="blue_green">blue/green</option><option value="canary">canary (split live traffic)</option></select></Field>
       {strategy === "canary" && <Field label={`Canary weight: ${weight}%`}><input type="range" min={1} max={50} value={weight} onChange={(e) => setWeight(Number(e.target.value))} /></Field>}
+      {strategy === "canary" && <label className="check"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Automatic canary analysis: abort on error/latency regressions, promote when healthy</label>}
+      {strategy === "canary" && auto && <div className="grid g2">
+        <Field label={`Bake time: ${bake} min`}><input type="range" min={1} max={240} value={bake} onChange={(e) => setBake(Number(e.target.value))} /></Field>
+        <Field label="Minimum canary requests"><input className="input" type="number" value={minReq} onChange={(e) => setMinReq(Number(e.target.value))} /></Field></div>}
       <label className="check"><input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} /> Override quality gates (audited)</label>
     </Modal>
   );

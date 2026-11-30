@@ -48,7 +48,7 @@ export function ModelDetail() {
           <Button icon={<ShieldCheck />} onClick={() => setEvalOpen(true)}>Evaluate</Button>
           <Button kind="primary" icon={<Rocket />} onClick={() => setDeployOpen(true)}>Deploy v{v?.version}</Button>
         </>} />
-      <Tabs tabs={["Overview", "Versions", "Evaluation", "Lineage", "Contract", "Deployments"]} active={tab} onChange={setTab} />
+      <Tabs tabs={["Overview", "Versions", "Evaluation", "Lineage", "Model card", "Contract", "Deployments"]} active={tab} onChange={setTab} />
       {tab === "Overview" && v && (
         <div className="grid g-main">
           <Card title={<>Version {v.version} <Badge>{v.stage}</Badge></>} sub={<span className="mono">{v.digest}</span>}
@@ -103,6 +103,7 @@ export function ModelDetail() {
           </div>
           <CodeBlock className="mt" code={JSON.stringify(v.lineage, null, 2)} />
         </Card>)}
+      {tab === "Model card" && v && <ModelCard model={m} mv={v} />}
       {tab === "Contract" && detail && <Card title="Serving contract" sub="generated from the reviewed model signature"><CodeBlock code={JSON.stringify(detail.contract.request_schema, null, 2)} /></Card>}
       {tab === "Deployments" && (
         <Card pad={false}>{(m.deployments || []).length === 0 ? <Empty title="Not deployed" /> :
@@ -110,6 +111,42 @@ export function ModelDetail() {
       {evalOpen && v && <EvaluateModal mv={v} onClose={() => { setEvalOpen(false); reload(); }} />}
       {deployOpen && v && project && <DeployModal mv={v} model={m} onClose={() => setDeployOpen(false)} />}
     </>
+  );
+}
+
+const CARD_FIELDS: [string, string, string][] = [
+  ["summary", "Summary", "What the model does, in one paragraph"],
+  ["owners", "Owners", "Accountable team / people"],
+  ["intended_use", "Intended use", "Decisions and populations it is designed for"],
+  ["out_of_scope", "Out-of-scope uses", "Uses that are not supported or validated"],
+  ["limitations", "Known limitations", "One per line — added to the auto-detected list"],
+  ["ethical_considerations", "Ethical & fairness considerations", "Sensitive attributes, potential harms, mitigations"],
+  ["caveats", "Caveats & recommendations", "Thresholds, monitoring, human review"],
+  ["contact", "Contact", "Where to report issues"],
+];
+
+function ModelCard({ model, mv }: { model: any; mv: any }) {
+  const { toast } = useApp();
+  const [form, setForm] = useState<any>(model.card || {});
+  const [nonce, setNonce] = useState(0);
+  const url = `/api/v1/model-versions/${mv.id}/card?fmt=html`;
+  const save = async () => {
+    try { await api.patch(`models/${model.id}/card`, form); toast("Model card saved"); setNonce((n) => n + 1); }
+    catch (e: any) { toast(e.message, "err"); }
+  };
+  return (
+    <div className="grid g-main">
+      <Card title={`Model card · v${mv.version}`} sub="generated from registry, lineage, validation, evaluation and live telemetry" pad={false}
+        actions={<><a className="btn sm" href={url} target="_blank" rel="noreferrer">Open printable (Save as PDF)</a>
+          <a className="btn sm" href={`/api/v1/model-versions/${mv.id}/card?fmt=md`} target="_blank" rel="noreferrer">Markdown</a></>}>
+        <iframe key={nonce} title="model card" src={url} style={{ width: "100%", height: 760, border: 0, borderRadius: "0 0 12px 12px", background: "#fffdf8" }} />
+      </Card>
+      <Card title="Authored sections" sub="shared by all versions of this model" actions={<Button kind="primary" size="sm" onClick={save}>Save</Button>}>
+        <div className="stack">{CARD_FIELDS.map(([k, label, hint]) => (
+          <Field key={k} label={label} hint={hint}><textarea rows={k === "summary" || k === "limitations" ? 4 : 2} style={{ fontFamily: "var(--font-body)" }}
+            value={form[k] || ""} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></Field>))}</div>
+      </Card>
+    </div>
   );
 }
 

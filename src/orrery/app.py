@@ -33,6 +33,8 @@ from .security import AGENT_TOKEN_PREFIX, hash_password, new_token, token_digest
 
 log = logging.getLogger("orrery")
 CONSOLE_DIR = Path(__file__).parent / "console_dist"
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'")
 
 
 def bootstrap() -> dict[str, str | None]:
@@ -120,7 +122,7 @@ async def _loop(name: str, interval: float, fn) -> None:
 def create_app(mode: str | None = None, start_agent: bool | None = None) -> FastAPI:
     s = get_settings()
     mode = mode or s.mode
-    from .services import jobs, monitoring, notify
+    from .services import automation, jobs, monitoring, notify
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -139,6 +141,8 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
                 asyncio.create_task(_loop("notify", 10, notify.deliver_pending)),
                 asyncio.create_task(_loop("autoscale", s.autoscale_interval_s, monitoring.autoscale)),
                 asyncio.create_task(_loop("retention", 3600, monitoring.enforce_retention)),
+                asyncio.create_task(_loop("scheduler", 20, automation.tick)),
+                asyncio.create_task(_loop("rollout-guard", 15, automation.rollout_guard)),
             ]
             run_agent = s.embedded_agent if start_agent is None else start_agent
             if run_agent and boot.get("agent_token"):
@@ -176,8 +180,13 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
         response.headers["X-Correlation-ID"] = cid
         response.headers["X-Response-Time-ms"] = f"{(time.perf_counter() - t0) * 1000:.1f}"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
         response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        if not request.url.path.startswith(("/api/docs", "/api/redoc")):  # Swagger UI loads its assets from a CDN
+            response.headers.setdefault("Content-Security-Policy", CSP)
+        if get_settings().cookie_secure:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
 
     @app.exception_handler(StarletteHTTPException)
@@ -232,8 +241,9 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
 
     if mode in ("all", "api"):
         from .api import auth, infra, ml, ops, serving, workspace
+        from .api import automation as automation_api
 
-        for r in (auth.router, workspace.router, ml.router, infra.router, serving.router, ops.router):
+        for r in (auth.router, workspace.router, ml.router, infra.router, serving.router, ops.router, automation_api.router):
             app.include_router(r, prefix="/api/v1")
 
         if CONSOLE_DIR.exists() and (CONSOLE_DIR / "index.html").exists():

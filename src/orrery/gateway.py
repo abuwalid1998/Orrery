@@ -188,6 +188,7 @@ def route_prediction(db: Session, dep: Deployment, body: dict[str, Any], actor_r
         mv_id = base.model_version_id if base else None
     elif st.get("type") == "canary":
         role = "canary" if role == "primary" else role
+    db.commit()  # never hold a database transaction (or SQLite lock) across network calls
     tried: set[str] = set()
     status, data = 503, {"error": {"code": "unavailable", "message": "no healthy replica available", "request_id": request_id}}
     for _ in range(max(1, len(dep.instances or []))):

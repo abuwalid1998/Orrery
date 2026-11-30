@@ -198,6 +198,7 @@ async def upload(
     db: Session = Depends(get_db, scope="function"),
 ):
     project_for(db, actor, project_id)
+    db.commit()  # do not hold the database while the upload is parsed and profiled
     content = await file.read()
     ds = data_svc.ingest_upload(db, project_id=project_id, name=name, filename=file.filename or "upload",
                                 content=content, actor=actor, fmt=format or None,

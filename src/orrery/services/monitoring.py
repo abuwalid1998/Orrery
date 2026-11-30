@@ -327,6 +327,9 @@ def raise_alert(db: Session, *, project_id: str | None, dedup_key: str, severity
     notify(db, project_id, "alert.raised", title, message, severity=severity,
            link=f"/deployments/{deployment_id}" if deployment_id else "/alerts",
            channel_ids=(rule.channel_ids or None) if rule else None)
+    from .automation import on_alert
+
+    on_alert(db, a)
     return a
 
 

@@ -67,6 +67,10 @@ def resolve_principal(request: Request, db: Session, scope: str) -> Actor | None
         key = db.execute(select(ApiKey).where(ApiKey.key_hash == digest, ApiKey.revoked_at.is_(None))).scalar_one_or_none()
         if key is None or scope not in (key.scopes or []):
             return None
+        if key.expires_at is not None:
+            exp = key.expires_at if key.expires_at.tzinfo else key.expires_at.replace(tzinfo=utcnow().tzinfo)
+            if exp < utcnow():
+                return None
         key.last_used_at = utcnow()
         a = Actor(id=key.created_by, name=f"api-key:{key.name}", type="api_key", ip=client_ip(request))
         a.api_key_id = key.id  # type: ignore[attr-defined]

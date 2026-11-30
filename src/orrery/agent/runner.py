@@ -432,7 +432,16 @@ class Agent:
         rc, _ = self.run_process(job, cmd, wd, int(p.get("timeout_s", 1800)))
         if rc != 0:
             raise RuntimeError(f"evaluation process exited with code {rc}")
-        return json.loads((wd / "result.json").read_text())
+        result = json.loads((wd / "result.json").read_text())
+        if p.get("baseline_model_uri"):  # champion/challenger on identical data
+            base_dir = self.fetch_model(p["baseline_model_uri"], p["baseline_model_digest"])
+            bcmd = [c if c != str(model_dir) else str(base_dir) for c in cmd]
+            bcmd[bcmd.index("--out") + 1] = str(wd / "baseline.json")
+            rc, _ = self.run_process(job, bcmd, wd, int(p.get("timeout_s", 1800)))
+            if rc != 0:
+                raise RuntimeError(f"baseline evaluation exited with code {rc}")
+            result["baseline"] = json.loads((wd / "baseline.json").read_text())
+        return result
 
     def job_pipeline(self, job, wd: Path) -> dict[str, Any]:
         import pandas as pd

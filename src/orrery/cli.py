@@ -163,6 +163,36 @@ def audit_verify(home: Path | None = None):
 
 
 @app.command()
+def backup(out: Path | None = typer.Option(None, help="archive path (default ./orrery-backup-<utc>.tar.gz)"),
+           home: Path | None = None):
+    """Back up a SQLite install (database snapshot + artifacts + instance key). Safe while Orrery is running."""
+    _env(home)
+    from .backup import BackupError
+    from .backup import backup as do_backup
+
+    try:
+        path = do_backup(out)
+    except BackupError as e:
+        raise typer.BadParameter(str(e)) from e
+    typer.echo(f"backup written to {path}  (contains the instance secret key — store it like a credential)")
+
+
+@app.command()
+def restore(archive: Path = typer.Argument(..., exists=True), force: bool = typer.Option(False, help="overwrite"),
+            home: Path | None = None):
+    """Restore a backup into ORRERY_HOME (stop Orrery first). Artifact paths are rewritten if the home moved."""
+    _env(home)
+    from .backup import BackupError
+    from .backup import restore as do_restore
+
+    try:
+        res = do_restore(archive, force)
+    except BackupError as e:
+        raise typer.BadParameter(str(e)) from e
+    typer.echo(f"restored {res['from_version']} backup into {res['restored_to']} ({res['uris_rewritten']} paths rewritten)")
+
+
+@app.command()
 def demo(
     url: str = typer.Option("http://localhost:8600"),
     username: str = typer.Option("admin"),
@@ -219,6 +249,7 @@ def demo(
     dep = c.deploy(proj["id"], "credit-risk", v1["id"], replicas=1, reason="demo")
     dep = c.wait_deployment(dep["id"])
     typer.echo(f"   deployment {dep['name']}: {dep['status']}")
+    c._json("POST", f"/api/v1/model-versions/{v1['id']}/stage", json={"stage": "production", "reason": "demo champion"})
     c._json("POST", "/api/v1/shadow-tests", json={"project_id": proj["id"], "name": "gbm-challenger",
                                                     "primary_deployment_id": dep["id"], "shadow_model_version_id": v2["id"],
                                                     "masked_fields": ["income"]})
@@ -232,6 +263,21 @@ def demo(
     c._json("POST", "/api/v1/alert-rules", json={"project_id": proj["id"], "name": "p95 latency SLO",
                                                  "metric": "p95_latency_ms", "op": ">", "threshold": 250,
                                                  "deployment_id": dep["id"], "severity": "warning"})
+    c._json("PUT", f"/api/v1/deployments/{dep['id']}/rollout-policy", json={"auto_rollback": {
+        "enabled": True, "max_error_rate": 0.05, "max_p95_ms": 500, "window_s": 300, "min_requests": 20, "within_s": 3600}})
+    c._json("POST", "/api/v1/schedules", json={
+        "project_id": proj["id"], "name": "weekly-retrain", "action": "retrain", "target_id": done[0]["id"],
+        "params": {"dataset": "latest", "deploy_to": dep["id"], "strategy": "canary", "canary_weight": 10,
+                   "gates": [{"metric": "roc_auc", "op": ">=", "relative_to": "baseline", "tolerance": 0.005,
+                              "threshold": 0.6}]},
+        "trigger": {"type": "cron", "cron": "0 3 * * 1"}})
+    c._json("PATCH", f"/api/v1/models/{model['id']}/card", json={
+        "summary": "Scores the probability that a retail credit application defaults within 12 months.",
+        "owners": "Retail Risk Analytics", "intended_use": "Decision support for pre-screening retail credit "
+        "applications; a credit officer makes the final decision.",
+        "out_of_scope": "SME and corporate lending; fully automated rejection without human review.",
+        "ethical_considerations": "Protected attributes are excluded from the inputs. Approval-rate parity "
+        "across segments is reviewed monthly.", "contact": "risk-ml@example.org"})
     typer.echo(f"⑤ sending {traffic} predictions (with some drift and a few contract violations)…")
     picked = df.sample(traffic, random_state=1, replace=True)
     truths = picked["default"].tolist()

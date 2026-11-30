@@ -49,6 +49,7 @@ each on its own orbit** of versions, deployments and feedback, and you can see a
 | 🚦 **Safe rollouts** | Health checks + smoke tests before switching. A failed rollout leaves the previous revision serving. Rollback, canary, shadow and blue/green included. |
 | 🔭 **Honest monitoring** | Latency/errors/resources, PSI drift per feature, prediction drift, and **online accuracy only from real labels**, never guessed. |
 | 🔐 **Accountable** | Argon2id, scoped API keys, encrypted secrets / Vault, and a **SHA-256 hash-chained audit trail** you can verify and export to your SIEM. |
+| 🤖 **Autopilot with guardrails** | Scheduled or alert-triggered retraining → quality gates → canary with automatic analysis → promote or abort. A regressing rollout rolls itself back. |
 | 🔌 **Plug-and-play for developers** | Every deployment ships a contract-generated OpenAPI spec plus cURL/Python/JS/TS/Java snippets, retry guidance and a playground. |
 
 ## 🚀 Quickstart (60 seconds)
@@ -97,6 +98,14 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
     <td><img src="docs/assets/audit.png" alt="Audit log"/><br/><sub><b>Audit:</b> append-only, hash-chained and verifiable, with actor, target, result and correlation ID.</sub></td>
   </tr>
   <tr>
+    <td><img src="docs/assets/deployment-canary.png" alt="Automatic canary analysis"/><br/><sub><b>Canary analysis (v0.2):</b> a gated retrain rolls out at 10% and is promoted or aborted from live error and latency data.</sub></td>
+    <td><img src="docs/assets/automation.png" alt="Automation"/><br/><sub><b>Automation (v0.2):</b> cron and alert-triggered retraining, pipelines, ingestion and regression suites.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/model-card.png" alt="Model card"/><br/><sub><b>Model cards (v0.2):</b> generated from lineage, validation, evaluation and live telemetry; print to PDF.</sub></td>
+    <td><img src="docs/assets/deployment-drift.png" alt="Drift"/><br/><sub><b>Monitoring:</b> per-feature PSI drift against the training profile; online metrics only from real labels.</sub></td>
+  </tr>
+  <tr>
     <td><img src="docs/assets/run.png" alt="Training run"/><br/><sub><b>Training runs:</b> live logs, streamed curves and a full reproducibility record.</sub></td>
     <td><img src="docs/assets/login.png" alt="Sign in"/><br/><sub><b>Dark & light themes</b> and an observatory-inspired console that works offline/air-gapped (fonts bundled, no CDNs).</sub></td>
   </tr>
@@ -114,8 +123,10 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 | **Evaluation** | Task-aware metrics with definitions & averaging (classification, regression) · confusion matrix · per-class · **quality gates**, absolute or relative to production, fail-closed |
 | **Deployment** | Process / Docker / Kubernetes adapters · REST + batch · contract-validated I/O · replicas, resources, timeouts · manual + request-driven autoscaling · safe rolling, canary, rollback · manifest export |
 | **Monitoring** | Live service + resource metrics · PSI feature & prediction drift · online quality from delayed labels · Prometheus `/metrics` · Grafana dashboard · reports (JSON/CSV) |
-| **Testing** | Shadow deployments with sampling, masking and exclusion · scenario suites with assertions/tolerances · synthetic & fuzz traffic · promote shadow → primary |
-| **Operations** | Alert rules (dedup, cooldown, auto-resolve) · email / webhook / Slack / Teams · in-app inbox · hash-chained audit with SIEM export · API keys · encrypted secrets / Vault |
+| **Testing** | Shadow deployments with sampling, masking and exclusion · scenario suites with assertions/tolerances · **deterministic replay of production traffic** · synthetic & fuzz traffic · promote shadow → primary |
+| **Automation** | Cron & alert-triggered schedules for pipelines, ingestion, scenario suites and **controlled retraining** (latest data → gates → gated canary) · canary analysis with auto-promote/abort · auto-rollback policies |
+| **Governance** | Generated **model cards** (HTML/PDF, Markdown, JSON) with auto-detected limitations · printable reports · expiring API keys |
+| **Operations** | Alert rules (dedup, cooldown, auto-resolve) · email / webhook / Slack / Teams · in-app inbox · hash-chained audit with SIEM export · API keys · encrypted secrets / Vault · `orrery backup` / `restore` · automatic schema upgrades |
 
 ## 🏛️ Architecture
 
@@ -185,10 +196,11 @@ hash-chained audit with secret redaction. Report vulnerabilities via [SECURITY.m
 
 - [x] **Phase 1, Foundation:** login, projects, ingestion, validation gate, pipelines, training, tracking, registry, gates, packaging, local & remote deployment, REST + OpenAPI, dashboards, audit, notifications
 - [x] **Phase 2 (partial):** Kubernetes adapter, XGBoost/LightGBM/PyTorch, batch inference, Prometheus, drift, delayed-label quality, autoscaling, canary, webhooks/Slack/Teams, reports
-- [x] **Phase 3 (partial):** shadow deployments, scenario suites, synthetic/fuzz traffic, champion/challenger promotion
+- [x] **Phase 3:** shadow deployments, scenario suites, synthetic/fuzz traffic, request replay, champion/challenger promotion, scheduled pipelines, retraining triggers, automated rollback policies *(v0.2)*
+- [x] Model cards, printable/PDF reports, backups, schema upgrades, API key expiry *(v0.2)*
 - [ ] Hugging Face & LoRA/QLoRA fine-tuning · TensorFlow adapter · gRPC & event-driven inference
-- [ ] OpenTelemetry tracing · PDF reports · scheduled pipelines & retraining triggers · request replay
-- [ ] Temporal/Argo orchestration adapter · Alembic migrations
+- [ ] OpenTelemetry tracing · fairness / segment metrics in evaluations
+- [ ] Temporal/Argo orchestration adapter
 - [ ] **Phase 4:** SSO (OIDC/SAML), RBAC & approval workflows (the data model is ready), multi-tenancy
 
 ## 🗂️ Repository layout
@@ -215,5 +227,7 @@ Console dev loop: `orrery up` in one terminal, `npm --prefix console run dev` in
 ## 📄 License
 
 [Apache License 2.0](LICENSE)
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 <p align="center"><sub>Built with brass, starlight and a healthy fear of silent model failures. ✦</sub></p>

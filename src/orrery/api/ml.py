@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -330,6 +330,48 @@ def get_evaluation(eval_id: str, actor=Depends(current_actor), db: Session = Dep
     project_for(db, actor, db.get(Model, mv.model_id).project_id)
     ds = db.get(Dataset, ev.dataset_id)
     return serialize(ev) | {"dataset": {"id": ds.id, "name": ds.name, "version": ds.version} if ds else None}
+
+
+class CardIn(BaseModel):
+    summary: str | None = None
+    owners: str | None = None
+    intended_use: str | None = None
+    out_of_scope: str | None = None
+    limitations: str | None = Field(None, description="one per line; appended to auto-detected limitations")
+    ethical_considerations: str | None = None
+    caveats: str | None = None
+    contact: str | None = None
+
+
+@router.patch("/models/{model_id}/card", tags=["registry"])
+def edit_card(model_id: str, body: CardIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    m = fetch(db, Model, model_id, "model")
+    project_for(db, actor, m.project_id)
+    before = dict(m.card or {})
+    m.card = {**before, **body.model_dump(exclude_none=True)}
+    audit.record(db, actor, "model.card_updated", "model", m.id, project_id=m.project_id,
+                 details=audit.diff(before, m.card))
+    return m.card
+
+
+@router.get("/model-versions/{mv_id}/card", tags=["registry"])
+def model_card(mv_id: str, fmt: str = Query("json", pattern="^(json|md|html)$"), actor=Depends(current_actor),
+               db: Session = Depends(get_db, scope="function")):
+    """Generated model card (governance documentation). ``fmt=html`` is print-ready (Save as PDF)."""
+    from fastapi.responses import HTMLResponse, PlainTextResponse
+
+    from ..services import cards
+
+    mv = fetch(db, ModelVersion, mv_id, "model version")
+    m = db.get(Model, mv.model_id)
+    project_for(db, actor, m.project_id)
+    c = cards.build(db, mv)
+    if fmt == "html":
+        return HTMLResponse(cards.render_html(c))
+    if fmt == "md":
+        return PlainTextResponse(cards.markdown(c), media_type="text/markdown",
+                                 headers={"Content-Disposition": f'inline; filename="{m.name}-v{mv.version}-model-card.md"'})
+    return c
 
 
 @router.get("/model-versions/{mv_id}/download", tags=["registry"])

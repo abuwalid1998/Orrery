@@ -27,6 +27,8 @@ from .notify import notify
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 DEPLOYABLE_STAGES = {"validated", "staging", "production"}
+DEFAULT_CANARY_ANALYSIS = {"auto_promote": True, "auto_abort": True, "bake_s": 900, "min_requests": 50,
+                           "max_error_rate_delta": 0.02, "max_p95_ratio": 1.5}
 
 
 class DeploymentError(Exception):
@@ -135,7 +137,7 @@ def create(db: Session, actor: audit.Actor, *, project_id: str, name: str, mv: M
 
 def update(db: Session, actor: audit.Actor, dep: Deployment, mv: ModelVersion, *, strategy: str = "rolling",
            canary_weight: int = 10, skip_quality_gates: bool = False, reason: str | None = None,
-           simulate_failure: bool = False) -> DeploymentRevision:
+           simulate_failure: bool = False, analysis: dict[str, Any] | None = None) -> DeploymentRevision:
     if dep.status in ("deploying",):
         raise DeploymentError("a rollout is already in progress for this deployment")
     check_deployable(db, actor, mv, skip_quality_gates, reason)
@@ -148,6 +150,8 @@ def update(db: Session, actor: audit.Actor, dep: Deployment, mv: ModelVersion, *
         if not 1 <= canary_weight <= 99:
             raise DeploymentError("canary_weight must be between 1 and 99")
         config["strategy"] = {"type": "canary", "weight": canary_weight, "baseline_revision": current.revision}
+        if analysis:
+            config["strategy"]["analysis"] = {**DEFAULT_CANARY_ANALYSIS, **analysis}
         keep = [current.revision]
     rev = _new_revision(db, actor, dep, mv, config, reason or f"{strategy} update to model version {mv.version}")
     _dispatch(db, actor, dep, rev, mv, keep_revisions=keep, simulate_failure=simulate_failure)

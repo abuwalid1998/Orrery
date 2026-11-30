@@ -183,3 +183,61 @@ def test_local_hosts_bypass_proxy_but_external_hosts_do_not(hostile_proxy):
         assert net.client(url).get(url).text == "ok"
     finally:
         srv.shutdown()
+
+
+def test_cron_parser():
+    from datetime import datetime, timezone
+
+    from orrery.cron import Cron, CronError
+
+    t = datetime(2026, 11, 30, 10, 7, tzinfo=timezone.utc)  # a Monday
+    assert Cron("*/15 * * * *").next_after(t) == datetime(2026, 11, 30, 10, 15, tzinfo=timezone.utc)
+    assert Cron("0 2 * * *").next_after(t) == datetime(2026, 12, 1, 2, 0, tzinfo=timezone.utc)
+    assert Cron("30 9 * * 1").next_after(t) == datetime(2026, 12, 7, 9, 30, tzinfo=timezone.utc)  # next Monday
+    assert Cron("0 0 1 * *").next_after(t) == datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+    assert Cron("@hourly").next_after(t) == datetime(2026, 11, 30, 11, 0, tzinfo=timezone.utc)
+    assert Cron("0 12 * * 0,6").next_after(t).weekday() == 5  # Saturday
+    for bad in ["* * *", "61 * * * *", "*/0 * * * *", "a b c d e", "5-2 * * * *"]:
+        with pytest.raises(CronError):
+            Cron(bad)
+
+
+def test_schema_upgrade_adds_missing_columns_to_existing_database(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    import orrery.models  # noqa: F401
+    from orrery.db import Base
+    from orrery.migrate import plan, upgrade
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    Base.metadata.create_all(eng)
+    with eng.begin() as c:  # simulate a v0.1 database: columns added in v0.2 do not exist yet
+        c.execute(text("ALTER TABLE api_keys DROP COLUMN expires_at"))
+        c.execute(text("ALTER TABLE models DROP COLUMN card"))
+        c.execute(text("DROP TABLE schedule_runs"))
+        c.execute(text("INSERT INTO users (id, username, password_hash, status, created_at) "
+                       "VALUES ('usr_1', 'old', 'x', 'active', '2026-01-01')"))
+    assert len(plan(eng)) == 2
+    changes = upgrade(eng)
+    assert any("expires_at" in c for c in changes) and any("card" in c for c in changes)
+    assert "create table schedule_runs" in changes
+    insp = inspect(eng)
+    assert "expires_at" in {c["name"] for c in insp.get_columns("api_keys")}
+    with eng.begin() as c:
+        assert c.execute(text("SELECT username FROM users")).scalar() == "old"  # data preserved
+        assert c.execute(text("SELECT count(*) FROM schema_version")).scalar() == 1
+        assert c.execute(text("SELECT action FROM audit_events")).scalar() == "schema.upgraded"
+    assert upgrade(eng) == [] and plan(eng) == []  # idempotent
+    eng.dispose()
+
+
+def test_relative_gate_without_baseline_fails_closed_with_clear_reason():
+    from orrery.ml.metrics import apply_gates
+
+    ok, res = apply_gates({"f1": 0.9}, [{"metric": "f1", "op": ">=", "relative_to": "baseline", "tolerance": 0.01}])
+    assert not ok and "no production baseline" in res[0]["message"]
+    ok, _ = apply_gates({"f1": 0.9}, [{"metric": "f1", "op": ">=", "relative_to": "baseline", "threshold": 0.8}])
+    assert ok  # absolute fallback
+    ok, res = apply_gates({"f1": 0.9}, [{"metric": "f1", "op": ">=", "relative_to": "baseline", "tolerance": 0.01}],
+                          baseline={"f1": 0.95})
+    assert not ok and res[0]["threshold"] == pytest.approx(0.94)
