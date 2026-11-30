@@ -45,7 +45,7 @@ jobs:
         with: { python-version: "3.12", cache: pip }
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e ".[dev,llm]"
-      - run: pytest -q tests/test_llm.py tests/test_model_builder.py tests/test_preflight.py
+      - run: pytest -q tests/test_llm.py tests/test_model_builder.py tests/test_preflight.py tests/test_rag.py
         timeout-minutes: 25
 
   console:

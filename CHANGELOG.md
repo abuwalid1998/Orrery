@@ -2,6 +2,41 @@
 
 All notable changes to Orrery. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] — "Library" — 2026-11-30
+
+### Added
+- **Knowledge bases (RAG)**, in the console under *Knowledge Bases*. See [RAG_GUIDE.md](docs/RAG_GUIDE.md).
+  - **Documents**: PDF (with page numbers) and DOCX via `orrery[rag]`, Markdown, HTML (scripts and styles
+    dropped), text, CSV/TSV, JSON/JSONL, pasted text, or a text column of a dataset. Duplicates are detected by
+    digest.
+  - **Chunking**: recursive, markdown (keeps heading paths as sections) or a fixed window. Optional PII redaction
+    before indexing.
+  - **Embeddings**: built-in offline lexical embedder; local Hugging Face encoders; any OpenAI-compatible embeddings
+    API through an LLM connection (OpenAI, Azure OpenAI, Ollama, vLLM, TEI).
+  - **Vector stores**: built-in (Orrery storage, exact search), **Qdrant** (REST) and **PostgreSQL + pgvector**.
+    Versions are stored side by side, so activation and rollback are instant.
+  - **Versioned builds** in a durable, leader-elected background loop, each with a content digest, statistics and a
+    build log.
+  - **Validation gate** for every version: extraction, encoding, short documents, duplicates, chunk sizes,
+    truncation, personal data, embedding health, store consistency and a self-retrieval test. Versions that don't
+    fail are activated automatically; a `FAIL` version needs an audited override.
+  - **Search**: vector, BM25 keyword and hybrid (reciprocal rank fusion), with a minimum similarity threshold.
+- **Connect an LLM**: `rag` routes in the LLM gateway.
+  - Retrieve, ground the prompt with numbered sources, answer through any LLM route or fine-tuned deployment, and
+    return `orrery.citations`.
+  - The route's PII redaction also covers retrieved passages.
+  - Works with any OpenAI client. `Client.ask()` returns answer and citations.
+- **RAG evaluation**:
+  - Metrics: hit rate, MRR, answer accuracy and F1, faithfulness, citation rate, unanswerable handling, an optional
+    LLM judge, latency and cost.
+  - Quality gates.
+  - Questions inline, from a dataset, or generated (retrieval-only, or question/answer pairs written by an LLM).
+- Unexpected server errors are logged with a request ID and returned as structured JSON.
+- Pressing Escape closes dialogs in the console.
+
+### Changed
+- New extra: `rag` (`pypdf`, `python-docx`).
+
 ## [0.4.0] — "Lens" — 2026-11-30
 
 ### Added

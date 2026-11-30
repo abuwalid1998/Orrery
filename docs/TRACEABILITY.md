@@ -30,6 +30,7 @@ Status key: ✅ implemented & tested · 🟢 implemented · 🟡 partial · 🗺
 | FR-TRAIN-05 | LoRA/QLoRA fine-tuning | ✅ | `ml/llm.py`, `tests/test_llm.py::test_finetune_llm_deploy_and_chat` |
 | Training (ext.) | Learning types, algorithm advisor, typed params, auto-tuning, unsupervised tasks | ✅ | `ml/templates.py`, `services/advisor.py`, `tests/test_model_builder.py` |
 | Serving (ext.) | OpenAI-compatible LLM gateway: providers, guardrails, fallback, usage | ✅ | `llm_gateway.py`, `tests/test_llm.py` |
+| RAG (ext.) | Knowledge bases, vector stores (built-in/Qdrant/pgvector), validation gate, hybrid search, cited answers, evaluation | ✅ | `rag/`, `services/knowledge.py`, `tests/test_rag.py` |
 | Deployment (ext.) | Readiness preflight, isolated environments | ✅ | `services/preflight.py`, `agent/envs.py`, `tests/test_preflight.py` |
 | FR-TRAIN-06/07 | Code rev, params, env, data version, seed; metrics/logs/artifacts | ✅ | `TrainingRun`, metric streaming |
 | FR-TRAIN-08 | Stop/cancel/retry/inspect | ✅ | cancel via lease channel, retry/retrain |

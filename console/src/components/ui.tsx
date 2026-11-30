@@ -1,5 +1,5 @@
 import { Check, Copy, Inbox, X } from "lucide-react";
-import React, { ReactNode, useState } from "react";
+import React, { ReactNode, useEffect, useState } from "react";
 
 export function Card({ title, sub, actions, children, pad = true, className = "" }:
   { title?: ReactNode; sub?: ReactNode; actions?: ReactNode; children?: ReactNode; pad?: boolean; className?: string }) {
@@ -55,6 +55,11 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: stri
 
 export function Modal({ title, onClose, children, footer, wide }:
   { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`card modal ${wide ? "wide" : ""}`} role="dialog" aria-modal>

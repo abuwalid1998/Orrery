@@ -23,6 +23,7 @@
   <a href="docs/GETTING_STARTED.md">Getting started</a> ·
   <a href="docs/MODEL_BUILDING.md">Build models</a> ·
   <a href="docs/LLM_GUIDE.md">LLMs</a> ·
+  <a href="docs/RAG_GUIDE.md">RAG</a> ·
   <a href="#-a-tour">Tour</a> ·
   <a href="#-architecture">Architecture</a> ·
   <a href="#-run-it-anywhere">Run anywhere</a> ·
@@ -56,6 +57,7 @@ each on its own orbit** of versions, deployments and feedback, and you can see a
 | 🔌 **Plug-and-play for developers** | Every deployment ships a contract-generated OpenAPI spec plus cURL/Python/JS/TS/Java snippets, retry guidance and a playground. |
 | 🧠 **Models from scratch, guided** | The **Model Builder** asks what you want (supervised, unsupervised or generative), an advisor ranks algorithms for *your* data with reasons, parameters are typed and range-checked, and auto-tuning searches them for you. |
 | 💬 **LLMs, your way** | Fine-tune open LLMs with **LoRA / QLoRA**, deploy them, and call them, along with OpenAI, Azure OpenAI, Claude, vLLM or Ollama, through **one OpenAI-compatible gateway** with PII redaction, guardrails, fallback, rate limits and cost tracking. |
+| 📚 **RAG with a quality gate** | Build **versioned knowledge bases** from PDFs, Word, HTML and FAQs into the built-in store, **Qdrant** or **pgvector**; every version is validated (extraction, duplicates, PII, self-retrieval) before it serves. Connect any LLM for cited answers, and test with hit rate, faithfulness and answer accuracy. |
 | ✅ **Ready before you deploy** | A **preflight** checks the target first: tooling, artifact integrity, library versions vs. training, disk, GPU, and a dry-run load + smoke test with memory measurement. Isolated per-model environments pin the training versions. |
 
 ## 🚀 Quickstart (60 seconds)
@@ -101,6 +103,14 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 
 <table>
   <tr>
+    <td width="50%"><img src="docs/assets/rag-assistant.png" alt="RAG assistant"/><br/><sub><b>RAG assistant (v0.5):</b> answers from your documents with numbered citations, and says it doesn't know when they don't cover the question.</sub></td>
+    <td width="50%"><img src="docs/assets/rag-validation.png" alt="Knowledge base validation"/><br/><sub><b>Knowledge base gate (v0.5):</b> every build is an immutable version checked for extraction, duplicates, PII, embedding health and self-retrieval.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/rag-evaluation.png" alt="RAG evaluation"/><br/><sub><b>RAG evaluation (v0.5):</b> hit rate, answer accuracy, faithfulness and "don't know" handling, with an optional LLM judge and quality gates.</sub></td>
+    <td><img src="docs/assets/rag-search.png" alt="Hybrid search"/><br/><sub><b>Hybrid search (v0.5):</b> vector and BM25 results fused, with sections, page numbers and scores.</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/assets/model-builder.png" alt="Model Builder"/><br/><sub><b>Model Builder (v0.4):</b> choose a goal, and the advisor ranks algorithms for your data with reasons. Pick several to train competing candidates.</sub></td>
     <td width="50%"><img src="docs/assets/llm-studio.png" alt="LLM Studio"/><br/><sub><b>LLM Studio (v0.4):</b> one OpenAI-compatible endpoint for hosted, self-hosted and fine-tuned LLMs, with guardrails, fallback and cost tracking.</sub></td>
   </tr>
@@ -142,6 +152,7 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 | **Pipelines** | DAG preprocessing/feature engineering as code: 20 reusable ops (impute, encode, scale, split, join…), versioned, executed on agents, step-level status & logs |
 | **Model building** | **Model Builder** wizard · learning types (supervised / unsupervised / generative) · **algorithm advisor** (problem inference, ranked algorithms with reasons, imbalance & contamination handling) · typed, range-checked parameters · **auto-tuning** (cross-validated random/grid search, auto-k for clustering) · multi-candidate runs |
 | **Training** | Classification & regression (LR, RF, HistGB, ExtraTrees, MLP, Ridge, kNN, XGBoost, LightGBM, PyTorch) · **clustering** (k-means, GMM, BIRCH) · **anomaly detection** (Isolation Forest, LOF, One-class SVM) · **PCA** · **LLM fine-tuning (LoRA / QLoRA / full)** · or **your own `train.py`** · isolated workers · live logs & curves · cancel/retry/retrain |
+| **RAG** | Knowledge bases from PDF/DOCX/HTML/Markdown/CSV/JSON or dataset columns · recursive/markdown/fixed chunking with sections & page numbers · built-in, Hugging Face or API embeddings · **built-in, Qdrant, pgvector** stores · versioned builds with a **validation gate** · vector, BM25 & hybrid search · RAG routes with citations & PII redaction of retrieved text · **evaluation**: hit rate, MRR, answer accuracy, faithfulness, citations, unanswerable handling, LLM judge, gates |
 | **LLMs** | **OpenAI-compatible gateway** (`/llm/v1`) for OpenAI, Azure OpenAI, Anthropic (official SDK, refusal fallback), vLLM/Ollama/TGI and fine-tuned deployments · PII redaction, blocked terms, enforced system prompts · per-key rate limits · fallback routes · token, cost & latency analytics · playground · copy-paste snippets |
 | **Experiments** | Side-by-side comparison with data digest, code digest, params, seed and library versions |
 | **Registry** | Families + immutable versions · stages (candidate → validated → staging → production → archived/deprecated) · aliases (`champion`) · signatures · lineage · package download |
@@ -224,6 +235,7 @@ hash-chained audit with secret redaction. Report vulnerabilities via [SECURITY.m
 - [x] **Phase 3:** shadow deployments, scenario suites, synthetic/fuzz traffic, request replay, champion/challenger promotion, scheduled pipelines, retraining triggers, automated rollback policies *(v0.2)*
 - [x] Model cards, printable/PDF reports, backups, schema upgrades, API key expiry *(v0.2)*
 - [x] Model Builder & algorithm advisor, unsupervised learning, auto-tuning, LLM LoRA/QLoRA fine-tuning, OpenAI-compatible LLM gateway, deployment preflight & isolated environments *(v0.4)*
+- [x] RAG: versioned knowledge bases, built-in/Qdrant/pgvector stores, validation gate, hybrid search, cited answers, evaluation *(v0.5)*
 - [ ] Token-level LLM streaming & tool calling through the gateway · vLLM serving adapter · TensorFlow adapter · gRPC & event-driven inference
 - [ ] OpenTelemetry tracing · fairness / segment metrics in evaluations
 - [ ] Temporal/Argo orchestration adapter

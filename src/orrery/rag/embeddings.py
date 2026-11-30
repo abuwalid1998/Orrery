@@ -49,7 +49,7 @@ class Embedder:
 class HashEmbedder(Embedder):
     name = "builtin"
 
-    def __init__(self, dims: int = 1024):
+    def __init__(self, dims: int = 2048):
         from sklearn.feature_extraction.text import HashingVectorizer
 
         self.dims = int(dims)
@@ -122,10 +122,10 @@ class CallableEmbedder(Embedder):
 def make_embedder(cfg: dict[str, Any], connection_fn: Callable[[list[str]], list[list[float]]] | None = None) -> Embedder:
     provider = cfg.get("provider", "builtin")
     if provider == "builtin":
-        key = f"builtin:{cfg.get('dims', 1024)}"
+        key = f"builtin:{cfg.get('dims', 2048)}"
         with _LOCK:
             if key not in _CACHE:
-                _CACHE[key] = HashEmbedder(int(cfg.get("dims", 1024)))
+                _CACHE[key] = HashEmbedder(int(cfg.get("dims", 2048)))
             return _CACHE[key]
     if provider == "transformers":
         model = cfg.get("model") or "sentence-transformers/all-MiniLM-L6-v2"

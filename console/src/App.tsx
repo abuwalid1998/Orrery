@@ -1,5 +1,5 @@
 import {
-  Activity, Bell, BookOpen, Bot, Boxes, CalendarClock, Compass, GraduationCap, HelpCircle, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
+  Activity, Bell, BookOpen, Bot, Boxes, Library, CalendarClock, Compass, GraduationCap, HelpCircle, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
   ScrollText, Settings, ShieldCheck, Siren, Sun, Telescope, Workflow,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -21,6 +21,7 @@ import Monitoring from "./pages/Monitoring";
 import Testing from "./pages/Testing";
 import Automation from "./pages/Automation";
 import LLM from "./pages/LLM";
+import { KnowledgeBaseDetail, KnowledgeBases } from "./pages/Knowledge";
 import GettingStarted from "./pages/GettingStarted";
 import Tour from "./components/Tour";
 import Alerts from "./pages/Alerts";
@@ -30,7 +31,7 @@ import SettingsPage from "./pages/Settings";
 const NAV: { section: string; items: [string, string, any][] }[] = [
   { section: "Observe", items: [["/start", "Get started", GraduationCap], ["/", "Overview", LayoutDashboard], ["/projects", "Projects", FolderKanban]] },
   { section: "Build", items: [["/data", "Data & Datasets", Database], ["/pipelines", "Pipelines", Workflow],
-    ["/training", "Training Jobs", Cpu], ["/experiments", "Experiments", FlaskConical], ["/models", "Model Registry", Boxes], ["/llm", "LLM Studio", Bot]] },
+    ["/training", "Training Jobs", Cpu], ["/experiments", "Experiments", FlaskConical], ["/models", "Model Registry", Boxes], ["/llm", "LLM Studio", Bot], ["/knowledge", "Knowledge Bases", Library]] },
   { section: "Operate", items: [["/environments", "Environments", GitBranch], ["/deployments", "Deployments", Rocket],
     ["/monitoring", "Monitoring", Activity], ["/testing", "Shadow & Testing", Telescope], ["/automation", "Automation", CalendarClock]] },
   { section: "Govern", items: [["/alerts", "Alerts & Notifications", Siren], ["/audit", "Audit Logs", ScrollText],
@@ -127,6 +128,8 @@ function Shell() {
             <Route path="/testing" element={<Testing />} />
             <Route path="/automation" element={<Automation />} />
             <Route path="/llm" element={<LLM />} />
+            <Route path="/knowledge" element={<KnowledgeBases />} />
+            <Route path="/knowledge/:id" element={<KnowledgeBaseDetail />} />
             <Route path="/alerts" element={<Alerts />} />
             <Route path="/audit" element={<Audit />} />
             <Route path="/settings" element={<SettingsPage />} />

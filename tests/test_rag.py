@@ -61,7 +61,7 @@ class FakeLLM:
                         return {w[:5] for w in re.findall(r"\w+", t.lower()) if w not in stop}
 
                     q = stems(user)
-                    sents = [s for ln in lines for s in re.split(r"(?<=[.!?])\s+", ln) if s.strip()]
+                    sents = [s for ln in lines for s in re.split(r"(?<=[.!?])\s+", ln) if len(s.split()) >= 4] or lines
                     best = max(sents, key=lambda s: len(q & stems(s)), default="")
                     text = f"{best.strip()} [1]"
                 out = {"id": "x", "object": "chat.completion", "model": body.get("model"),

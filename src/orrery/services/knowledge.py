@@ -69,7 +69,7 @@ class KnowledgeError(Exception):
 def normalize_config(embedding: dict | None, chunk: dict | None, store: dict | None) -> tuple[dict, dict, dict]:
     e = {"provider": "builtin", **(embedding or {})}
     if e["provider"] == "builtin":
-        e.setdefault("dims", 1024)
+        e.setdefault("dims", 2048)
         if not 64 <= int(e["dims"]) <= 8192:
             raise KnowledgeError("builtin embedding dims must be between 64 and 8192")
     elif e["provider"] == "transformers":

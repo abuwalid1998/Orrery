@@ -52,7 +52,8 @@ class BM25:
         if not self.n:
             self.tf = None
             return
-        self.cv = CountVectorizer(lowercase=True, token_pattern=TOKEN.pattern, strip_accents="unicode")
+        self.cv = CountVectorizer(lowercase=True, token_pattern=TOKEN.pattern, strip_accents="unicode",
+                                  stop_words="english")
         try:
             self.tf = self.cv.fit_transform(texts).tocsc().astype(np.float32)
         except ValueError:  # empty vocabulary
