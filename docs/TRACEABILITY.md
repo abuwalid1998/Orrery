@@ -11,6 +11,8 @@ Status key: ✅ implemented & tested · 🟢 implemented · 🟡 partial · 🗺
 | FR-DATA-01 | CSV/TSV/JSON/JSONL/Parquet/Avro*/ORC/Excel/text upload | ✅ | `data/connectors.py` (*Avro needs `fastavro`) |
 | FR-DATA-02 | Image/audio/video adapters | 🗺️ | connector registry seam |
 | FR-DATA-03/04 | Relational DB / object storage connectors | 🟢 | `sql`, `s3`, `http`, `file` connectors |
+| FR-DATA (ext.) | Public dataset hubs | ✅ | `huggingface`, `kaggle` connectors, `tests/test_hub_and_guide.py` |
+| BO-07 | Developer adoption: guided onboarding | ✅ | Getting Started guide, system tour, example datasets, `test_getting_started_flow_end_to_end` |
 | FR-DATA-05 | Scheduled/event-triggered ingestion | ✅ | `ingest` schedules (cron/alert) — `services/automation.py` |
 | FR-DATA-06 | Streaming connectors | 🗺️ | |
 | FR-DATA-07 | Source metadata, schema, refresh config | 🟢 | `DataSource` |

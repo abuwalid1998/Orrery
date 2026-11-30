@@ -2,6 +2,29 @@
 
 All notable changes to Orrery. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — "First Light" — 2026-11-30
+
+### Added
+- **Import from Hugging Face**: any dataset with a Dataset Viewer (its Parquet export is used; multi-shard,
+  config/split selection, row and byte limits) or a raw CSV/Parquet/JSON file in a dataset repo. Private and
+  gated datasets use an access token stored as an encrypted project secret. Mirrors via `HF_ENDPOINT`.
+- **Import from Kaggle**: `owner/dataset-slug` or URL, file listing, single-file or whole-archive download.
+  The best tabular member is picked automatically. Zip members are read in memory and never extracted to disk
+  paths. Uses username + API key (or a pasted `kaggle.json`).
+- Both are regular connectors (`huggingface`, `kaggle`), so imports are saved as data sources that can be
+  re-run or scheduled. Browse/preview/import API: `/api/v1/datasets/import/{browse,preview}`, `/api/v1/datasets/import`.
+- **5 built-in example datasets** that work offline: breast cancer, credit risk, iris, wine, diabetes
+  (`/api/v1/samples`). Each has a recommended algorithm and quality gate.
+- **Getting Started guide** in the console: 7 live steps (project → data → validate → train → quality gate →
+  deploy → call). Each step explains what is happening and why, and progress is kept per project.
+  Written version with Python and cURL in `docs/GETTING_STARTED.md`.
+- **System tour**: a spotlight walkthrough of every console area. It opens on first sign-in and can be replayed
+  from the new **Help** menu. Keyboard navigation and reduced-motion support included.
+- First-run banner on the overview page.
+
+### Changed
+- `orrery up` / `orrery agent` no longer log every HTTP request made by the agent.
+
 ## [0.2.0] — "Autopilot" — 2026-11-30
 
 ### Added

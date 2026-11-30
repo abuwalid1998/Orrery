@@ -1,4 +1,5 @@
-import { CheckCircle2, Database, FileUp, Plug, ShieldAlert, XCircle } from "lucide-react";
+import { CheckCircle2, Database, DownloadCloud, FileUp, Plug, ShieldAlert, XCircle } from "lucide-react";
+import ImportData from "../components/ImportData";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -11,6 +12,7 @@ export function Datasets() {
   const [rows, , reload] = useFetch<any[]>(project ? `datasets?project_id=${project.id}` : null);
   const [open, setOpen] = useState(false);
   const [srcOpen, setSrcOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [sources, , reloadSources] = useFetch<any[]>(project ? `data-sources?project_id=${project.id}` : null);
   const nav = useNavigate();
   const ingest = async (s: any) => {
@@ -20,7 +22,8 @@ export function Datasets() {
   return (
     <>
       <PageHead title="Data & Datasets" sub="Every upload becomes an immutable, content-addressed version. Validation is mandatory before data can train or evaluate a model."
-        actions={<><Button icon={<Plug />} onClick={() => setSrcOpen(true)} disabled={!project}>Connect source</Button>
+        actions={<><Button icon={<DownloadCloud />} onClick={() => setImportOpen(true)} disabled={!project} data-tour="import">Import · Hugging Face / Kaggle / examples</Button>
+          <Button icon={<Plug />} onClick={() => setSrcOpen(true)} disabled={!project}>Connect source</Button>
           <Button kind="primary" icon={<FileUp />} onClick={() => setOpen(true)} disabled={!project}>Upload dataset</Button></>} />
       {(sources || []).length > 0 && (
         <Card title="Connected sources" className="mb" pad={false}>
@@ -31,7 +34,8 @@ export function Datasets() {
                 <Button size="sm" kind="primary" onClick={() => ingest(s)}>Ingest now</Button></td></tr>))}</tbody></table>
         </Card>)}
       <Card pad={false}>
-        {!rows?.length ? <Empty title="No datasets" icon={<Database />}>CSV, TSV, JSON, JSONL, Parquet, Avro, ORC, Excel and text are supported; databases, S3 and HTTP via connectors.</Empty> :
+        {!rows?.length ? <Empty title="No datasets" icon={<Database />}>Upload CSV, TSV, JSON, JSONL, Parquet, Avro, ORC, Excel or text; import from Hugging Face or Kaggle;
+          connect databases, S3 or HTTP — or start with a built-in example dataset.</Empty> :
           <div className="table-wrap"><table className="table"><thead><tr><th>Dataset</th><th>Version</th><th>Rows</th><th>Columns</th><th>Format</th><th>Target</th><th>Validation</th><th>Digest</th><th>Created</th></tr></thead>
             <tbody>{rows.map((d) => (
               <tr key={d.id} className="click" onClick={() => nav(`/data/${d.id}`)}>
@@ -41,6 +45,7 @@ export function Datasets() {
                 <td className="mono tiny muted">{fmt.digest(d.digest)}</td><td className="tiny muted">{fmt.ago(d.created_at)}</td>
               </tr>))}</tbody></table></div>}
       </Card>
+      {importOpen && <ImportData onClose={() => setImportOpen(false)} onDone={(d) => { setImportOpen(false); reload(); reloadSources(); nav(`/data/${d.id}`); }} />}
       {srcOpen && <SourceModal onClose={() => { setSrcOpen(false); reloadSources(); }} />}
       {open && <UploadModal onClose={() => setOpen(false)} onDone={(d) => { setOpen(false); reload(); toast(`${d.name} v${d.version} → ${d.validation_status}`, d.validation_status === "FAIL" ? "err" : "ok"); nav(`/data/${d.id}`); }} />}
     </>

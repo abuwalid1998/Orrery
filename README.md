@@ -20,6 +20,7 @@
 
 <p align="center">
   <a href="#-quickstart-60-seconds">Quickstart</a> ·
+  <a href="docs/GETTING_STARTED.md">Getting started</a> ·
   <a href="#-a-tour">Tour</a> ·
   <a href="#-architecture">Architecture</a> ·
   <a href="#-run-it-anywhere">Run anywhere</a> ·
@@ -60,9 +61,15 @@ orrery up            # → http://localhost:8600   (admin password is printed & 
 orrery demo          # in a second terminal: seeds a full credit-risk project end-to-end
 ```
 
-`orrery demo` uploads and validates a dataset, trains two candidates, evaluates them against quality gates,
-deploys one, shadow-tests the other, then streams traffic with drift and label feedback.
-Every screen in the console will have data to show.
+**First time?** Sign in and the **system tour** opens by itself. Then follow **Get started** in the sidebar: seven guided
+steps take an example dataset (or one from **Hugging Face** or **Kaggle**) to a validated, deployed model you can call.
+→ [Getting Started guide](docs/GETTING_STARTED.md) (console, Python and cURL versions).
+
+`orrery demo` instead seeds a full showcase project. It uploads and validates a dataset, trains two candidates,
+evaluates them against quality gates, deploys one, shadow-tests the other, then streams traffic with drift and
+label feedback, so every screen in the console has data to show.
+
+<p align="center"><img src="docs/assets/guide-3-review.png" alt="Getting started guide" width="49%"/> <img src="docs/assets/tour-5-data.png" alt="System tour" width="49%"/></p>
 
 <details>
 <summary><b>…or with the Python SDK</b></summary>
@@ -115,7 +122,7 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 
 | Lifecycle stage | Capabilities |
 |---|---|
-| **Data** | Upload CSV/TSV/JSON/JSONL/Parquet/Avro/ORC/Excel/text · SQL (any SQLAlchemy DB, incremental), S3/MinIO, HTTP connectors · immutable Parquet snapshots · profiling & preview · 15-rule validation gate · lineage |
+| **Data** | Upload CSV/TSV/JSON/JSONL/Parquet/Avro/ORC/Excel/text · **import from Hugging Face & Kaggle** · 5 built-in example datasets · SQL (any SQLAlchemy DB, incremental), S3/MinIO, HTTP connectors · immutable Parquet snapshots · profiling & preview · 15-rule validation gate · lineage |
 | **Pipelines** | DAG preprocessing/feature engineering as code: 20 reusable ops (impute, encode, scale, split, join…), versioned, executed on agents, step-level status & logs |
 | **Training** | scikit-learn templates (LR, RF, HistGB, ExtraTrees, MLP, Ridge, kNN), XGBoost/LightGBM adapters, PyTorch→TorchScript, or **your own `train.py`** · isolated workers · live logs & curves · cancel/retry/retrain |
 | **Experiments** | Side-by-side comparison with data digest, code digest, params, seed and library versions |

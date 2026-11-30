@@ -183,6 +183,121 @@ def ingest(body: dict[str, Any], actor=Depends(current_actor), db: Session = Dep
     return serialize(ds)
 
 
+# ------------------------------------------------------------------------------ samples & hub imports
+@router.get("/samples", tags=["data"])
+def list_samples(actor=Depends(current_actor)):
+    """Built-in example datasets (work offline) used by the Getting Started guide."""
+    from ..samples import catalog
+
+    return catalog()
+
+
+class SampleImportIn(BaseModel):
+    project_id: str
+    name: str | None = None
+
+
+@router.post("/samples/{key}/import", status_code=201, tags=["data"])
+def import_sample(key: str, body: SampleImportIn, actor=Depends(current_actor),
+                  db: Session = Depends(get_db, scope="function")):
+    from ..samples import SAMPLES
+
+    project_for(db, actor, body.project_id)
+    s = SAMPLES.get(key)
+    if s is None:
+        raise ApiError(404, "not_found", f"unknown sample '{key}'; available: {sorted(SAMPLES)}")
+    df = s.loader()
+    db.commit()
+    ds = data_svc.snapshot(db, project_id=body.project_id, name=body.name or key, df=df, original_format="sample",
+                           actor=actor, target_column=s.target, description=s.description,
+                           lineage={"origin": "sample", "sample": key, "source": s.source})
+    vr = data_svc.validate(db, ds, actor)
+    return serialize(ds) | {"validation": serialize(vr), "validation_status": vr.status,
+                            "recommended_template": s.recommended_template, "suggested_gate": s.suggested_gate,
+                            "task_type": s.task_type}
+
+
+class HubIn(BaseModel):
+    project_id: str
+    provider: str = Field(pattern="^(huggingface|kaggle)$")
+    config: dict[str, Any] = Field(default_factory=dict, examples=[
+        {"repo": "scikit-learn/iris"}, {"dataset": "uciml/iris", "username": "my-kaggle-user", "file": "Iris.csv"}])
+    secret_ref: str | None = None
+    token: str | None = Field(None, description="HF token / Kaggle key; stored encrypted as a project secret, never returned")
+
+
+class HubImportIn(HubIn):
+    name: str = Field(min_length=1, max_length=200)
+    target_column: str | None = None
+
+
+def _hub_connector(db: Session, actor, body: HubIn):
+    from ..data.connectors import get_connector
+    from ..data.hub import HubError
+
+    project_for(db, actor, body.project_id)
+    if body.token:
+        body.secret_ref = put_secret(db, f"{body.provider}-token", body.token, body.project_id)
+        audit.record(db, actor, "secret.upserted", "secret", f"{body.provider}-token", project_id=body.project_id,
+                     details={"ref": body.secret_ref, "via": "dataset import"})
+    secret = resolve_secret(db, body.secret_ref, body.project_id) if body.secret_ref else None
+    return get_connector(body.provider, body.config, secret), HubError
+
+
+@router.post("/datasets/import/browse", tags=["data"])
+def hub_browse(body: HubIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    """List configs/splits (Hugging Face) or files (Kaggle) available for import."""
+    conn, err = _hub_connector(db, actor, body)
+    db.commit()
+    try:
+        return conn.browse() | {"secret_ref": body.secret_ref}
+    except (err, ValueError) as e:
+        raise ApiError(400, "import_failed", str(e)) from e
+    except Exception as e:  # noqa: BLE001 - network/proxy errors surface with context
+        raise ApiError(502, "provider_unreachable", f"could not reach {body.provider}: {e}") from e
+
+
+@router.post("/datasets/import/preview", tags=["data"])
+def hub_preview(body: HubIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    conn, err = _hub_connector(db, actor, body)
+    db.commit()
+    try:
+        return conn.preview(20)
+    except (err, ValueError) as e:
+        raise ApiError(400, "import_failed", str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise ApiError(502, "provider_unreachable", f"could not reach {body.provider}: {e}") from e
+
+
+@router.post("/datasets/import", status_code=201, tags=["data"])
+def hub_import(body: HubImportIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    """Import a Hugging Face or Kaggle dataset as a new immutable, validated dataset version.
+
+    A data source is saved alongside, so the same import can be re-run or scheduled on the Automation page.
+    """
+    conn, err = _hub_connector(db, actor, body)
+    src = DataSource(project_id=body.project_id, name=body.name, connector_type=body.provider, config=body.config,
+                     secret_ref=body.secret_ref, owner_ref=body.provider)
+    db.add(src)
+    db.flush()
+    audit.record(db, actor, "data_source.created", "data_source", src.id, project_id=src.project_id,
+                 details={"name": src.name, "connector": src.connector_type, "config": body.config})
+    db.commit()
+    try:
+        ds = data_svc.ingest_source(db, src, actor, body.name, body.target_column)
+    except (err, ValueError) as e:
+        raise ApiError(400, "import_failed", str(e)) from e
+    except data_svc.DataError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise ApiError(502, "provider_unreachable", f"could not import from {body.provider}: {e}") from e
+    ds.lineage = {**(ds.lineage or {}), "provider": body.provider,
+                  "reference": body.config.get("repo") or body.config.get("dataset"),
+                  "config": {k: v for k, v in body.config.items() if k in ("config", "split", "file", "revision", "version")}}
+    vr = data_svc.validate(db, ds, actor)
+    return serialize(ds) | {"validation": serialize(vr), "validation_status": vr.status, "source_id": src.id}
+
+
 # ------------------------------------------------------------------------------ datasets
 @router.post("/datasets/upload", status_code=201, tags=["data"])
 async def upload(

@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, Boxes, Cpu, Database, Gauge, Rocket, Zap } from "lucide-react";
+import { Activity, AlertTriangle, Boxes, Cpu, Database, Gauge, GraduationCap, Rocket, Zap } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Legend, LineChart, Spark } from "../components/charts";
 import { Badge, Card, Empty, Kpi, Meter, PageHead } from "../components/ui";
@@ -16,6 +16,13 @@ export default function Overview() {
     <>
       <PageHead title={`Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, ${user?.display_name || user?.username}`}
         sub={project ? <>Mission control for <b>{project.name}</b>. Telemetry refreshes every few seconds.</> : "Create a project to begin."} />
+      {c.deployments === 0 && (
+        <Link to="/start" className="card card-pad mb row" style={{ borderColor: "var(--brass)", display: "flex" }}>
+          <GraduationCap size={26} color="var(--brass)" />
+          <div><b>New here? Build and deploy your first model in 7 guided steps.</b>
+            <div className="small muted">Start from an example dataset or import one from Hugging Face or Kaggle — about five minutes.</div></div>
+          <span className="spacer" /><span className="btn primary">Get started →</span>
+        </Link>)}
       <div className="grid g4">
         <Kpi label="Requests · 1h" icon={<Zap />} value={fmt.num(t.requests, 0)} delta={`${fmt.num(t.request_rate, 2)} req/s`}
           spark={<Spark values={ov.traffic_series.map((s: any) => s.requests)} />} />

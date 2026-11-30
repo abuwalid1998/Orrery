@@ -60,6 +60,8 @@ def up(
 
     s = get_settings()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    for noisy in ("httpx", "httpcore"):  # agent polling would otherwise log every request
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     typer.echo(BANNER.format(version=__version__, url=s.public_url))
     pw_file = s.home / "admin-password.txt"
     if open_browser:
@@ -115,6 +117,8 @@ def agent(
     from .agent.runner import Agent
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    for noisy in ("httpx", "httpcore"):  # agent polling would otherwise log every request
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     a = Agent(url, workdir, token=token, enrollment_token=enroll, name=name, advertise_host=advertise_host,
               isolation=isolation, max_jobs=max_jobs, verify=ca_bundle or True)
     typer.echo(f"orrery agent {__version__} → {url} (isolation={isolation}, advertise={advertise_host})")

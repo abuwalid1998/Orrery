@@ -267,3 +267,19 @@ table.table { width: 100%; border-collapse: collapse; }
 .spin-mid { transform-origin: 50% 50%; animation: spin 34s linear infinite reverse; }
 .spin-fast { transform-origin: 50% 50%; animation: spin 18s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .spin-slow, .spin-mid, .spin-fast, .badge.pulse .dot { animation: none; } }
+
+/* ------------------------------------------------------------------ tour */
+.tour-root { position: fixed; inset: 0; z-index: 80; }
+.tour-dim { position: fixed; inset: 0; background: rgba(3, 6, 14, 0.66); animation: fade .2s; }
+.tour-spot { position: fixed; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(3, 6, 14, 0.66), 0 0 0 2px var(--brass), 0 0 24px 4px rgba(217, 164, 65, 0.35);
+  transition: all .25s cubic-bezier(.2, .8, .2, 1); pointer-events: none; }
+.tour-card { position: fixed; padding: 16px 18px; z-index: 81; animation: rise .2s; border-color: var(--brass); }
+.tour-dots { display: flex; gap: 4px; margin: 14px 0 12px; flex-wrap: wrap; }
+.tour-dots span { width: 6px; height: 6px; border-radius: 6px; background: var(--border-strong); transition: all .2s; }
+.tour-dots span.on { width: 16px; background: var(--brass); }
+.help-menu { position: absolute; right: 0; top: 42px; width: 260px; z-index: 30; padding: 6px; }
+.help-menu a, .help-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 8px; background: none;
+  border: 0; color: var(--text); font: 13px var(--font-body); cursor: pointer; text-align: left; }
+.help-menu a:hover, .help-menu button:hover { background: var(--surface-2); }
+.help-menu svg { width: 16px; height: 16px; color: var(--brass); }
+@media (prefers-reduced-motion: reduce) { .tour-spot { transition: none; } }

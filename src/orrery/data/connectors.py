@@ -251,3 +251,6 @@ class S3Connector(Connector):
         fmt = detect_format(self.config["key"], self.config.get("format"))
         df = read_file(io.BytesIO(obj["Body"].read()), fmt, self.config.get("options"))
         return df.head(limit) if limit else df
+
+
+from . import hub  # noqa: E402,F401  (registers the huggingface and kaggle connectors)

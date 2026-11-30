@@ -1,5 +1,5 @@
 import {
-  Activity, Bell, Boxes, CalendarClock, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
+  Activity, Bell, BookOpen, Boxes, CalendarClock, Compass, GraduationCap, HelpCircle, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
   ScrollText, Settings, ShieldCheck, Siren, Sun, Telescope, Workflow,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -20,12 +20,14 @@ import { DeploymentDetail, Deployments } from "./pages/Deployments";
 import Monitoring from "./pages/Monitoring";
 import Testing from "./pages/Testing";
 import Automation from "./pages/Automation";
+import GettingStarted from "./pages/GettingStarted";
+import Tour from "./components/Tour";
 import Alerts from "./pages/Alerts";
 import Audit from "./pages/Audit";
 import SettingsPage from "./pages/Settings";
 
 const NAV: { section: string; items: [string, string, any][] }[] = [
-  { section: "Observe", items: [["/", "Overview", LayoutDashboard], ["/projects", "Projects", FolderKanban]] },
+  { section: "Observe", items: [["/start", "Get started", GraduationCap], ["/", "Overview", LayoutDashboard], ["/projects", "Projects", FolderKanban]] },
   { section: "Build", items: [["/data", "Data & Datasets", Database], ["/pipelines", "Pipelines", Workflow],
     ["/training", "Training Jobs", Cpu], ["/experiments", "Experiments", FlaskConical], ["/models", "Model Registry", Boxes]] },
   { section: "Operate", items: [["/environments", "Environments", GitBranch], ["/deployments", "Deployments", Rocket],
@@ -87,14 +89,26 @@ export default function App() {
 }
 
 function Shell() {
+  const [tour, setTour] = useState(false);
+  useEffect(() => {
+    const open = () => setTour(true);
+    window.addEventListener("orrery:tour", open);
+    let seen = "1";
+    try { seen = localStorage.getItem("orrery.tour.seen") || ""; } catch { /* storage unavailable */ }
+    const t = seen ? undefined : setTimeout(open, 900);  // first visit: offer the tour automatically
+    return () => { window.removeEventListener("orrery:tour", open); if (t) clearTimeout(t); };
+  }, []);
+  const closeTour = () => { setTour(false); try { localStorage.setItem("orrery.tour.seen", "1"); } catch { /* ignore */ } };
   return (
     <div className="shell">
+      {tour && <Tour onClose={closeTour} />}
       <Sidebar />
       <div className="main">
         <TopBar />
         <main className="content">
           <Routes>
             <Route path="/" element={<Overview />} />
+            <Route path="/start" element={<GettingStarted />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/data" element={<Datasets />} />
             <Route path="/data/:id" element={<DatasetDetail />} />
@@ -135,7 +149,7 @@ function Sidebar() {
           <div key={s.section}>
             <div className="nav-section">{s.section}</div>
             {s.items.map(([to, label, Icon]) => (
-              <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => (isActive ? "active" : "")}>
+              <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => (isActive ? "active" : "")} data-tour={`nav${to}`}>
                 <Icon />{label}
                 {to === "/alerts" && ov?.counts?.open_alerts > 0 && <span className="spacer" />}
                 {to === "/alerts" && ov?.counts?.open_alerts > 0 && <Badge tone="red" pulse>{ov.counts.open_alerts}</Badge>}
@@ -161,15 +175,15 @@ function TopBar() {
   const unread = (notes || []).filter((n) => n.status !== "read").length;
   return (
     <header className="topbar">
-      <select style={{ width: 240 }} value={project?.id || ""} onChange={(e) => setProjectId(e.target.value)} aria-label="Project">
+      <select data-tour="project" style={{ width: 240 }} value={project?.id || ""} onChange={(e) => setProjectId(e.target.value)} aria-label="Project">
         {projects.length === 0 && <option value="">No projects yet</option>}
         {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
       <span className="spacer" />
-      <a className="btn ghost sm" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>
+      <HelpMenu />
       <button className="btn ghost icon-btn" onClick={toggleTheme} aria-label="Toggle theme">{theme === "dark" ? <Sun /> : <Moon />}</button>
       <div style={{ position: "relative" }}>
-        <button className="btn ghost icon-btn" onClick={() => setOpen(!open)} aria-label="Notifications">
+        <button className="btn ghost icon-btn" onClick={() => setOpen(!open)} aria-label="Notifications" data-tour="notifications">
           <Bell />{unread > 0 && <span style={{ position: "absolute", top: 6, right: 6, width: 8, height: 8, borderRadius: 8, background: "var(--red)" }} />}
         </button>
         {open && (
@@ -196,3 +210,20 @@ function TopBar() {
   );
 }
 
+
+function HelpMenu() {
+  const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+  return (
+    <div style={{ position: "relative" }} data-tour="help">
+      <button className="btn ghost sm" onClick={() => setOpen(!open)} aria-label="Help"><HelpCircle />Help</button>
+      {open && (
+        <div className="card help-menu" onMouseLeave={() => setOpen(false)}>
+          <button onClick={() => { setOpen(false); nav("/start"); }}><GraduationCap />Getting started guide</button>
+          <button onClick={() => { setOpen(false); window.dispatchEvent(new Event("orrery:tour")); }}><Compass />Take the system tour</button>
+          <a href="/api/docs" target="_blank" rel="noreferrer"><BookOpen />API reference</a>
+          <a href="https://github.com/abuwalid1998/Orrery/blob/main/docs/GETTING_STARTED.md" target="_blank" rel="noreferrer"><BookOpen />Documentation</a>
+        </div>)}
+    </div>
+  );
+}
