@@ -217,6 +217,15 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
         return JSONResponse(status_code=409, content={"error": {"code": "precondition_failed", "message": str(exc),
                                                                 "details": None}})
 
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception):
+        """Never fail silently: log the full traceback and return a structured, correlatable error."""
+        rid = audit.correlation_id_var.get() or request.headers.get("x-request-id") or f"err_{uuid.uuid4().hex[:16]}"
+        log.error("unhandled error on %s %s (request %s)", request.method, request.url.path, rid, exc_info=exc)
+        return JSONResponse(status_code=500, content={"error": {
+            "code": "internal_error", "details": None, "request_id": rid,
+            "message": f"internal error ({type(exc).__name__}); the server log has the details for request {rid}"}})
+
     @app.get("/healthz", include_in_schema=False)
     def healthz():
         return {"status": "ok", "version": __version__, "mode": mode}
