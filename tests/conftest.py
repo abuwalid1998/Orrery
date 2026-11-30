@@ -126,3 +126,13 @@ def credit_csv(tmp_path_factory) -> Path:
     p = tmp_path_factory.mktemp("data") / "credit.csv"
     df.to_csv(p, index=False)
     return p
+
+
+def pytest_terminal_summary(terminalreporter):
+    """Report transactions that held the SQLite write lock for long (diagnoses 'database is locked')."""
+    from orrery.db import SLOW_TRANSACTIONS
+
+    if SLOW_TRANSACTIONS:
+        terminalreporter.section("slow database transactions (> 3 s write lock)")
+        for t in sorted(SLOW_TRANSACTIONS, key=lambda x: -x["seconds"])[:25]:
+            terminalreporter.write_line(f"{t['seconds']:7.2f}s  {t['origin']}")

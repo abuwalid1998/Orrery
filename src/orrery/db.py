@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import time
+import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -14,6 +17,23 @@ from .config import get_settings
 
 class Base(DeclarativeBase):
     pass
+
+
+log = logging.getLogger("orrery.db")
+SLOW_TX_S = 3.0
+SLOW_TRANSACTIONS: list[dict] = []  # diagnostics: write locks held longer than SLOW_TX_S (SQLite)
+
+
+_PKG = __file__.replace("\\", "/").rsplit("/", 1)[0] + "/"
+
+
+def _origin() -> str:
+    """The innermost Orrery frame outside the database layer that opened the transaction."""
+    for fr in reversed(traceback.extract_stack(limit=60)[:-3]):
+        f = fr.filename.replace("\\", "/")
+        if f.startswith(_PKG) and not f.endswith("/db.py"):
+            return f"{f[len(_PKG):]}:{fr.lineno} in {fr.name}"
+    return "unknown"
 
 
 _engine: Engine | None = None
@@ -46,6 +66,23 @@ def get_engine() -> Engine:
                 # "database is locked" (no busy wait) if another connection committed in between — a race the
                 # control loops, agents and gateway would otherwise hit. Waiting writers honour busy_timeout.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
+                conn.info["tx_started"] = time.monotonic()
+                conn.info["tx_origin"] = _origin()
+
+            def _tx_end(conn):  # pragma: no cover - diagnostics
+                started = conn.info.pop("tx_started", None)
+                if started is None:
+                    return
+                held = time.monotonic() - started
+                if held > SLOW_TX_S:
+                    origin = conn.info.get("tx_origin")
+                    SLOW_TRANSACTIONS.append({"seconds": round(held, 2), "origin": origin})
+                    del SLOW_TRANSACTIONS[:-200]
+                    log.warning("SQLite write lock held for %.1fs by a transaction opened at %s — other writers "
+                                "wait meanwhile; avoid slow work inside transactions", held, origin)
+
+            event.listen(_engine, "commit", _tx_end)
+            event.listen(_engine, "rollback", _tx_end)
 
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, future=True)
     return _engine
