@@ -12,7 +12,8 @@ import tempfile
 from abc import ABC, abstractmethod
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 
 from .config import get_settings
 
@@ -29,6 +30,15 @@ def sha256_file(path: str | Path) -> str:
 
 def sha256_bytes(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def file_uri_to_path(uri: str) -> Path:
+    """Inverse of ``Path.as_uri()`` that works for POSIX (/data/x) and Windows (C:\\data\\x) paths."""
+    u = urlparse(uri)
+    path = url2pathname(unquote(u.path))
+    if u.netloc and u.netloc not in ("", "localhost"):
+        path = f"//{u.netloc}{path}"  # UNC share: file://server/share/x
+    return Path(path)
 
 
 class ArtifactExists(Exception):
@@ -73,8 +83,8 @@ class LocalArtifactStore(ArtifactStore):
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, uri_or_key: str) -> Path:
-        if uri_or_key.startswith("file://"):
-            p = Path(urlparse(uri_or_key).path)
+        if uri_or_key.startswith("file:"):
+            p = file_uri_to_path(uri_or_key)
         else:
             p = self.root / uri_or_key
         p = p.resolve()
@@ -88,7 +98,7 @@ class LocalArtifactStore(ArtifactStore):
             raise ArtifactExists(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dest)
-        return f"file://{dest}"
+        return dest.resolve().as_uri()
 
     def get_file(self, uri, dest) -> Path:
         dest = Path(dest)
@@ -156,6 +166,6 @@ def get_store() -> ArtifactStore:
     parsed = urlparse(url)
     if parsed.scheme == "s3":
         return S3ArtifactStore(parsed.netloc, parsed.path)
-    if parsed.scheme in ("file", ""):
-        return LocalArtifactStore(parsed.path if parsed.scheme else url)
+    if parsed.scheme in ("file", "") or (len(parsed.scheme) == 1 and url[1:3] in (":\\", ":/")):  # C:\path
+        return LocalArtifactStore(file_uri_to_path(url) if parsed.scheme == "file" else Path(url))
     raise ValueError(f"Unsupported artifact store: {url}")

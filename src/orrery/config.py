@@ -71,11 +71,12 @@ class Settings(BaseSettings):
     allow_warning_override: bool = True
 
     def resolved(self) -> Settings:
+        self.home = self.home.expanduser().resolve()
         self.home.mkdir(parents=True, exist_ok=True)
         if not self.database_url:
             self.database_url = f"sqlite:///{self.home / 'orrery.db'}"
         if not self.artifact_store:
-            self.artifact_store = f"file://{self.home / 'artifacts'}"
+            self.artifact_store = (self.home / "artifacts").as_uri()
         if not self.public_url:
             host = "localhost" if self.host in ("0.0.0.0", "127.0.0.1") else self.host
             self.public_url = f"http://{host}:{self.port}"

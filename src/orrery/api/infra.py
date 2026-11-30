@@ -267,7 +267,7 @@ async def agent_upload(file: UploadFile = File(...), kind: str = Form(...), job_
         key = f"{kind}s/{j.project_id or 'shared'}/{j.id}/{digest[7:]}{ext}"
         store = get_store()
         uri = store.put_file(key, p) if not store.exists(key) else (
-            f"file://{store.local_path(key)}" if isinstance(store, LocalArtifactStore) else key)
+            store.local_path(key).as_uri() if isinstance(store, LocalArtifactStore) else key)
     return {"uri": uri, "digest": digest}
 
 

@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 from pathlib import Path
 
 import typer
 
 from . import __version__
+
+for _stream in (sys.stdout, sys.stderr):  # cp1252 consoles / redirected output must not crash on ✦
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode=None,
                   help="Orrery — every model, in perfect orbit. Run `orrery up` to start on this machine.")

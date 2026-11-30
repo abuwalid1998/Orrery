@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -19,6 +18,28 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+
+
+def kill_tree(pid: int, timeout: float = 5.0) -> None:
+    """Terminate a process and all of its children, then force-kill stragglers (cross-platform)."""
+    import psutil
+
+    try:
+        parent = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return
+    procs = parent.children(recursive=True) + [parent]
+    for p in procs:
+        try:
+            p.terminate()
+        except psutil.NoSuchProcess:
+            pass
+    _, alive = psutil.wait_procs(procs, timeout=timeout)
+    for p in alive:
+        try:
+            p.kill()
+        except psutil.NoSuchProcess:
+            pass
 
 
 def free_port() -> int:
@@ -74,7 +95,8 @@ class ProcessAdapter(Adapter):
         log = self.workdir / "logs" / f"{spec['name']}-r{spec['revision']}-{index}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
         serving = spec.get("serving") or {}
-        cmd = [sys.executable, "-m", "orrery.runtime.server", "--model-dir", str(model_dir), "--host", "0.0.0.0",
+        bind = "127.0.0.1" if self.advertise_host in ("127.0.0.1", "localhost") else "0.0.0.0"
+        cmd = [sys.executable, "-m", "orrery.runtime.server", "--model-dir", str(model_dir), "--host", bind,
                "--port", str(port), "--deployment", spec["name"], "--model-version", str(spec.get("model_version", "?")),
                "--concurrency", str(serving.get("concurrency", 8)), "--timeout", str(serving.get("timeout_s", 30))]
         env = {k: v for k, v in os.environ.items() if not k.startswith("ORRERY_AGENT") and k != "ORRERY_SECRET_KEY"}
@@ -85,21 +107,9 @@ class ProcessAdapter(Adapter):
                 "revision": spec["revision"], "adapter": self.name, "log": str(log), "started_at": time.time()}
 
     def stop(self, inst):
-        pid = inst.get("pid")
-        if not pid:
-            return
-        try:
-            os.killpg(pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            return
-        for _ in range(50):
-            if not self.alive(inst):
-                return
-            time.sleep(0.1)
-        try:
-            os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        if inst.get("pid"):
+            kill_tree(inst["pid"])
+            self._procs.pop(inst["pid"], None)
 
     def alive(self, inst):
         try:

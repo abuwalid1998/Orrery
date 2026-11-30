@@ -114,3 +114,39 @@ def test_audit_chain_detects_tampering(tmp_path, monkeypatch):
         assert not res["valid"] and res["broken_at_seq"] == 3
     reset_engine()
     reset_settings()
+
+
+def test_file_uri_roundtrip_handles_spaces_and_os_paths(tmp_path):
+    from orrery.storage import LocalArtifactStore, file_uri_to_path
+
+    root = tmp_path / "Bank Of Palestine" / "artifacts"  # spaces, like OneDrive folders on Windows
+    store = LocalArtifactStore(root)
+    src = tmp_path / "x.bin"
+    src.write_bytes(b"orrery")
+    uri = store.put_file("models/a/x.bin", src)
+    assert uri.startswith("file:") and " " not in uri
+    assert file_uri_to_path(uri) == (root / "models/a/x.bin").resolve()
+    assert store.read_bytes(uri) == b"orrery"
+
+
+def test_kill_tree_terminates_child_processes():
+    import subprocess
+    import sys
+
+    import psutil
+
+    from orrery.agent.adapters import kill_tree
+
+    code = "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); time.sleep(60)"
+    p = subprocess.Popen([sys.executable, "-c", code])
+    parent = psutil.Process(p.pid)
+    for _ in range(50):
+        if parent.children():
+            break
+        import time
+
+        time.sleep(0.1)
+    kids = parent.children(recursive=True)
+    kill_tree(p.pid, timeout=5)
+    p.wait(timeout=10)
+    assert all(not k.is_running() or k.status() == psutil.STATUS_ZOMBIE for k in kids)

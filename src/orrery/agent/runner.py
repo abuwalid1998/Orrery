@@ -31,7 +31,7 @@ import httpx
 from .. import __version__
 from ..ml.package import pack, read_manifest, unpack
 from ..storage import sha256_file
-from .adapters import Adapter, detect_capabilities, make_adapter
+from .adapters import Adapter, detect_capabilities, kill_tree, make_adapter
 from .client import ControlPlaneClient
 
 log = logging.getLogger("orrery.agent")
@@ -329,8 +329,10 @@ class Agent:
                 resource.setrlimit(resource.RLIMIT_AS, (lim, lim))
         env = {k: v for k, v in os.environ.items() if not k.startswith("ORRERY_") and k not in ("AWS_SECRET_ACCESS_KEY",)}
         env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
-                                preexec_fn=preexec, start_new_session=True)
+                                encoding="utf-8", errors="replace", preexec_fn=preexec,
+                                start_new_session=sys.platform != "win32")
         buf: list[str] = []
         metrics: list[dict[str, Any]] = []
         result: dict[str, Any] = {}
@@ -370,10 +372,7 @@ class Agent:
                 break
             if jid in self._cancel or time.time() > deadline:
                 reason = "cancelled" if jid in self._cancel else f"timed out after {timeout_s}s"
-                try:
-                    os.killpg(proc.pid, 9)
-                except ProcessLookupError:
-                    pass
+                kill_tree(proc.pid, timeout=2)
                 proc.wait()
                 if reason == "cancelled":
                     raise JobCancelled()
