@@ -117,6 +117,51 @@ class Client:
                        retry=True)
         return d if raw else d["choices"][0]["message"]["content"]
 
+    # -- knowledge bases (RAG) ---------------------------------------------------------------
+    def create_knowledge_base(self, project_id: str, name: str, **kw: Any) -> dict[str, Any]:
+        """kw: embedding={provider, model|dims|connection}, chunking={strategy, chunk_size, overlap, redact_pii},
+        store={type: builtin|qdrant|pgvector, url, collection, table, secret_ref}, description, validation."""
+        return self._json("POST", "/api/v1/knowledge-bases", json={"project_id": project_id, "name": name, **kw})
+
+    def add_documents(self, kb_id: str, paths: list[str | Path]) -> dict[str, Any]:
+        files = [("files", (Path(p).name, Path(p).read_bytes())) for p in paths]
+        return self._json("POST", f"/api/v1/knowledge-bases/{kb_id}/documents", files=files)
+
+    def add_text(self, kb_id: str, name: str, text: str, meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._json("POST", f"/api/v1/knowledge-bases/{kb_id}/documents/text",
+                          json={"name": name, "text": text, "meta": meta or {}})
+
+    def build_knowledge_base(self, kb_id: str, wait: bool = True, timeout: float = 900) -> dict[str, Any]:
+        v = self._json("POST", f"/api/v1/knowledge-bases/{kb_id}/build")
+        if not wait:
+            return v
+        return self._wait(lambda: self._json("GET", f"/api/v1/knowledge-bases/{kb_id}/versions/{v['version']}"),
+                          lambda x: x["status"] in ("ready", "failed"), timeout, 1.0)
+
+    def search(self, kb_id: str, query: str, top_k: int = 5, mode: str = "hybrid", **kw: Any) -> dict[str, Any]:
+        return self._json("POST", f"/api/v1/knowledge-bases/{kb_id}/search",
+                          json={"query": query, "top_k": top_k, "mode": mode, **kw})
+
+    def connect_llm(self, kb_id: str, name: str, llm: str, **kw: Any) -> dict[str, Any]:
+        """Create a RAG route: chat with `model=name` through /llm/v1 to get grounded answers with citations."""
+        return self._json("POST", f"/api/v1/knowledge-bases/{kb_id}/connect", json={"name": name, "llm": llm, **kw})
+
+    def ask(self, rag_route: str, question: str, **params: Any) -> dict[str, Any]:
+        """Ask a RAG route. Returns {"answer", "citations", "retrieval", "raw"}."""
+        d = self.chat(rag_route, question, raw=True, **params)
+        meta = d.get("orrery", {})
+        return {"answer": d["choices"][0]["message"]["content"], "citations": meta.get("citations", []),
+                "retrieval": meta.get("retrieval"), "raw": d}
+
+    def evaluate_knowledge_base(self, kb_id: str, wait: bool = True, timeout: float = 1800, **kw: Any) -> dict[str, Any]:
+        """kw: questions=[{question, expected_answer?, expected_sources?, unanswerable?}] | dataset_id | generate={n, route?},
+        rag_route, judge_route, top_k, mode, gates."""
+        ev = self._json("POST", f"/api/v1/knowledge-bases/{kb_id}/evaluations", json=kw)
+        if not wait:
+            return ev
+        return self._wait(lambda: self._json("GET", f"/api/v1/kb-evaluations/{ev['id']}"),
+                          lambda x: x["status"] in ("passed", "failed", "error"), timeout, 1.0)
+
     def create_llm_connection(self, name: str, provider: str, model: str, **kw: Any) -> dict[str, Any]:
         return self._json("POST", "/api/v1/llm/connections", json={"name": name, "provider": provider, "model": model, **kw})
 

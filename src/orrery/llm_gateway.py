@@ -13,6 +13,8 @@ Any OpenAI SDK works by pointing ``base_url`` at ``http://<orrery>/llm/v1`` and 
     anthropic           Claude via the official ``anthropic`` SDK (server-side refusal fallback on by default)
     openai_compatible   vLLM, Ollama, LM Studio, TGI, llama.cpp server, hosted OpenAI-compatible APIs
     orrery              a model fine-tuned and deployed in Orrery (also addressable directly by deployment name)
+    rag                 retrieval-augmented: search a knowledge base, ground the prompt, answer through another route
+                        and return citations (``orrery.citations``)
 
 Every call passes through the same controls: authentication, project scoping, per-connection rate limits,
 guardrails (PII redaction, blocked terms, input size, enforced system prompt), fallback to another connection on
@@ -44,7 +46,7 @@ from .models import Deployment, LLMConnection, LLMRequestLog, ModelVersion
 
 router = APIRouter(prefix="/llm/v1", tags=["llm-gateway"])
 
-PROVIDERS = ("openai", "azure_openai", "anthropic", "openai_compatible", "orrery")
+PROVIDERS = ("openai", "azure_openai", "anthropic", "openai_compatible", "orrery", "rag")
 LLM_REQS = Counter("orrery_llm_requests_total", "LLM gateway requests", ["connection", "status"])
 LLM_TOKENS = Counter("orrery_llm_tokens_total", "LLM tokens through the gateway", ["connection", "kind"])
 LLM_LAT = Histogram("orrery_llm_latency_seconds", "LLM gateway latency", ["connection"],
@@ -288,6 +290,13 @@ def resolve_target(db: Session, name: str) -> LLMConnection | None:
 
 
 def _call(db: Session, conn: LLMConnection, msgs: list[dict[str, Any]], body: dict[str, Any]) -> dict:
+    if conn.provider == "rag":
+        from .services.knowledge import KnowledgeError, rag_call
+
+        try:
+            return rag_call(db, conn, msgs, body)
+        except KnowledgeError as e:
+            raise GatewayError(503, "knowledge_unavailable", str(e)) from e
     if conn.provider == "orrery":
         return _internal(db, conn.model, msgs, body)
     key = _secret(db, conn)
@@ -364,13 +373,14 @@ def chat_sync(raw: bytes, auth: str | None, cookies: dict[str, str], host: str) 
                     break
         ms = (time.perf_counter() - t0) * 1000
         usage = (data.get("usage") or {}) if status == 200 else {}
+        cost = float(data.pop("_cost", None) or (_cost(served, usage) if usage else 0.0)) if status == 200 else 0.0
         choice = (data.get("choices") or [{}])[0] if status == 200 else {}
         log_payloads = bool((served.guardrails or {}).get("log_payloads"))
         db.add(LLMRequestLog(
             connection_id=conn.id, connection_name=conn.name, served_by=served.name, project_id=conn.project_id,
             actor=actor.name, request_id=request_id, provider=served.provider, upstream_model=data.get("model") or served.model,
             status=status, error=err.message if err else None, prompt_tokens=int(usage.get("prompt_tokens") or 0),
-            completion_tokens=int(usage.get("completion_tokens") or 0), cost_usd=_cost(served, usage) if usage else 0.0,
+            completion_tokens=int(usage.get("completion_tokens") or 0), cost_usd=cost,
             latency_ms=round(ms, 2), redactions=redactions, fallback_used=fallback_used,
             finish_reason=choice.get("finish_reason"),
             payload={"messages": msgs[-6:], "response": content_text((choice.get("message") or {}).get("content"))[:4000]}
@@ -383,10 +393,11 @@ def chat_sync(raw: bytes, auth: str | None, cookies: dict[str, str], host: str) 
         if status != 200:
             return status, {"error": {"message": err.message if err else "upstream error", "type": err.code if err else "error",
                                       "code": err.code if err else "error", "request_id": request_id}}
+        extras = {k: data.pop(k) for k in ("citations", "retrieval") if k in data}
         out = {**data, "id": data.get("id") or request_id, "object": "chat.completion", "model": conn.name}
         out["orrery"] = {"request_id": request_id, "served_by": served.name, "provider": served.provider,
                          "upstream_model": data.get("model"), "fallback_used": fallback_used, "redactions": redactions,
-                         "latency_ms": round(ms, 2), "cost_usd": _cost(served, usage)}
+                         "latency_ms": round(ms, 2), "cost_usd": cost, **extras}
         return 200, out
 
 

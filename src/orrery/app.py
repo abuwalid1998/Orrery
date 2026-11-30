@@ -122,7 +122,7 @@ async def _loop(name: str, interval: float, fn) -> None:
 def create_app(mode: str | None = None, start_agent: bool | None = None) -> FastAPI:
     s = get_settings()
     mode = mode or s.mode
-    from .services import automation, jobs, monitoring, notify
+    from .services import automation, jobs, knowledge, monitoring, notify
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -143,6 +143,7 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
                 asyncio.create_task(_loop("retention", 3600, monitoring.enforce_retention)),
                 asyncio.create_task(_loop("scheduler", 20, automation.tick)),
                 asyncio.create_task(_loop("rollout-guard", 15, automation.rollout_guard)),
+                asyncio.create_task(_loop("knowledge-builder", 2, knowledge.builder_tick)),
             ]
             run_agent = s.embedded_agent if start_agent is None else start_agent
             if run_agent and boot.get("agent_token"):
@@ -211,6 +212,13 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
         return JSONResponse(status_code=422, content={"error": {"code": "data_validation_failed", "message": str(exc),
                                                                 "details": exc.report}})
 
+    from .services.knowledge import KnowledgeError
+
+    @app.exception_handler(KnowledgeError)
+    async def knowledge_error(request: Request, exc: KnowledgeError):
+        return JSONResponse(status_code=400, content={"error": {"code": "knowledge_error", "message": str(exc),
+                                                                "details": None}})
+
     @app.exception_handler(LifecycleError)
     @app.exception_handler(DeploymentError)
     async def conflict(request: Request, exc: Exception):
@@ -253,10 +261,11 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
     if mode in ("all", "api"):
         from .api import auth, infra, ml, ops, serving, workspace
         from .api import automation as automation_api
+        from .api import knowledge as knowledge_api
         from .api import llm as llm_api
 
         for r in (auth.router, workspace.router, ml.router, infra.router, serving.router, ops.router, automation_api.router,
-                  llm_api.router):
+                  llm_api.router, knowledge_api.router):
             app.include_router(r, prefix="/api/v1")
 
         if CONSOLE_DIR.exists() and (CONSOLE_DIR / "index.html").exists():

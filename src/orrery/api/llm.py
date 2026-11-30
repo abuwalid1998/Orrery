@@ -29,6 +29,9 @@ PROVIDER_INFO = {
                           "(defaults.refusal_fallback=false to disable). temperature/top_p are not forwarded."},
     "openai_compatible": {"title": "OpenAI-compatible server", "needs": ["base_url"], "example_model": "llama3.1:8b",
                           "note": "vLLM, Ollama (http://localhost:11434/v1), LM Studio, TGI, llama.cpp, hosted APIs"},
+    "rag": {"title": "Knowledge base (RAG)", "needs": ["defaults.llm"], "example_model": "<knowledge base id>",
+            "note": "retrieves from a knowledge base and answers through another route with citations "
+                    "(defaults: llm, top_k, mode, min_score, prompt, max_context_chars)"},
     "orrery": {"title": "Orrery deployment", "needs": [], "example_model": "my-finetuned-llm",
                "note": "a text-generation model fine-tuned and deployed in Orrery (model = deployment name)"},
 }
@@ -79,6 +82,19 @@ def _validate(db: Session, c: LLMConnection) -> None:
         dep = db.execute(select(Deployment).where(Deployment.name == c.model)).scalar_one_or_none()
         if dep is None:
             raise ApiError(400, "unknown_deployment", f"no Orrery deployment named '{c.model}'")
+    if c.provider == "rag":
+        from ..llm_gateway import resolve_target
+        from ..models import KnowledgeBase
+
+        if db.get(KnowledgeBase, c.model) is None:
+            raise ApiError(400, "unknown_knowledge_base", "for rag routes, model must be a knowledge base id")
+        llm = (c.defaults or {}).get("llm")
+        target = resolve_target(db, llm) if llm else None
+        if target is None or target.provider == "rag":
+            raise ApiError(400, "llm_required", "rag routes need defaults.llm naming an LLM route or text-generation deployment")
+        mode = (c.defaults or {}).get("mode", "hybrid")
+        if mode not in ("hybrid", "vector", "keyword"):
+            raise ApiError(400, "invalid_mode", "defaults.mode must be hybrid, vector or keyword")
     if c.fallback and c.fallback == c.name:
         raise ApiError(400, "invalid_fallback", "a connection cannot fall back to itself")
     g = c.guardrails or {}

@@ -699,3 +699,85 @@ class LLMRequestLog(Base):
     fallback_used: Mapped[bool] = mapped_column(Boolean, default=False)
     finish_reason: Mapped[str | None] = mapped_column(String(40))
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
+class KnowledgeBase(Base):
+    """A retrieval corpus: documents → chunks → embeddings in a vector store, built as immutable versions."""
+
+    __tablename__ = "knowledge_bases"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("kb"))
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str | None] = mapped_column(Text)
+    embedding: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # provider, model, dims, connection
+    chunking: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # strategy, chunk_size, overlap, redact_pii
+    store: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # type, url, collection, secret_ref
+    validation: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # gate thresholds
+    active_version: Mapped[int | None] = mapped_column(Integer)
+    created_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts()
+
+
+class KBDocument(Base):
+    __tablename__ = "kb_documents"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("doc"))
+    kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    name: Mapped[str] = mapped_column(String(300))
+    source: Mapped[str] = mapped_column(String(30), default="upload")  # upload | dataset | text
+    uri: Mapped[str] = mapped_column(String(500))
+    digest: Mapped[str] = mapped_column(String(80))
+    mime: Mapped[str | None] = mapped_column(String(100))
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | indexed | failed | duplicate | removed
+    error: Mapped[str | None] = mapped_column(Text)
+    chunks: Mapped[int] = mapped_column(Integer, default=0)
+    chars: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _ts()
+
+
+class KBVersion(Base):
+    __tablename__ = "kb_versions"
+    __table_args__ = (UniqueConstraint("kb_id", "version"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("kbv"))
+    kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued | building | ready | failed
+    progress: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # embedding/chunking/store snapshot
+    document_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    artifact_uri: Mapped[str | None] = mapped_column(String(500))
+    digest: Mapped[str | None] = mapped_column(String(80))
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    validation_status: Mapped[str] = mapped_column(String(30), default="NOT_VALIDATED")
+    validation: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    logs: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _ts()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class KBEvaluation(Base):
+    __tablename__ = "kb_evaluations"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("kbe"))
+    kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str | None] = mapped_column(String(200))
+    rag_route: Mapped[str | None] = mapped_column(String(120))
+    judge_route: Mapped[str | None] = mapped_column(String(120))
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    questions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued | running | passed | failed | error
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    results: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    gates: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    gate_results: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _ts()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
