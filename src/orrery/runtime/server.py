@@ -8,6 +8,12 @@ Endpoints (identical for local processes, Docker containers and Kubernetes pods)
     POST /v1/predict      {"inputs": {...} | [{...}, ...]}
     GET  /metrics         Prometheus exposition
 
+Text-generation (LLM) packages additionally speak the OpenAI wire format, so any OpenAI SDK can call them:
+
+    GET  /v1/models
+    POST /v1/chat/completions   (stream=true returns server-sent events)
+    POST /v1/completions
+
     python -m orrery.runtime.server --model-dir ./model --port 9001
 """
 
@@ -127,6 +133,102 @@ def create_app(model_dir: str, deployment: str = "local", model_version: str = "
         req_count.labels("200").inc()
         return {"outputs": outputs[0] if single else outputs, "model_version": model_version,
                 "latency_ms": round(dt * 1000, 3)}
+
+    # ---------------------------------------------------------------- OpenAI-compatible (text generation)
+    def _llm_or_error():
+        if not state["ready"]:
+            return None, _err(503, "not_ready", state["error"] or "model not loaded")
+        if not hasattr(state["predictor"], "chat"):
+            return None, _err(404, "not_text_generation", "this deployment is not a text-generation model; use /v1/predict")
+        return state["predictor"], None
+
+    @app.get("/v1/models")
+    def models():
+        return {"object": "list", "data": [{"id": deployment, "object": "model", "created": int(state.get("loaded_at", 0)),
+                                            "owned_by": "orrery", "model_version": model_version}]}
+
+    async def _complete(messages, body, rid):
+        llm, err = _llm_or_error()
+        if err:
+            return None, err
+        stop = body.get("stop")
+        stop = [stop] if isinstance(stop, str) else (stop or None)
+        max_tokens = body.get("max_completion_tokens") or body.get("max_tokens")
+        try:
+            async with sem:
+                res = await asyncio.wait_for(asyncio.to_thread(
+                    llm.chat, messages, max_tokens=int(max_tokens) if max_tokens else None,
+                    temperature=body.get("temperature"), top_p=body.get("top_p"), stop=stop), timeout_s)
+        except asyncio.TimeoutError:
+            req_count.labels("504").inc()
+            return None, _err(504, "timeout", f"generation exceeded {timeout_s}s", request_id=rid)
+        except Exception as e:  # noqa: BLE001
+            req_count.labels("500").inc()
+            return None, _err(500, "inference_error", f"{type(e).__name__}: {e}", request_id=rid)
+        return res, None
+
+    def _usage(res):
+        return {"prompt_tokens": res["prompt_tokens"], "completion_tokens": res["completion_tokens"],
+                "total_tokens": res["prompt_tokens"] + res["completion_tokens"]}
+
+    @app.post("/v1/chat/completions")
+    async def chat_completions(request: Request):
+        t0 = time.perf_counter()
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return _err(400, "invalid_json", "request body must be valid JSON")
+        msgs = body.get("messages") if isinstance(body, dict) else None
+        if not isinstance(msgs, list) or not msgs or not all(isinstance(m, dict) for m in msgs):
+            req_count.labels("422").inc()
+            return _err(422, "contract_violation", "`messages` must be a non-empty list of {role, content}")
+        rid = body.get("request_id") or f"chatcmpl-{os.urandom(8).hex()}"
+        res, err = await _complete(msgs, body, rid)
+        if err:
+            return err
+        latency.observe(time.perf_counter() - t0)
+        req_count.labels("200").inc()
+        created = int(time.time())
+        if body.get("stream"):
+            from fastapi.responses import StreamingResponse
+
+            def events():
+                import json as _json
+
+                base = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": deployment}
+                yield "data: " + _json.dumps({**base, "choices": [{"index": 0, "delta": {"role": "assistant", "content": res["text"]},
+                                                                    "finish_reason": None}]}) + "\n\n"
+                yield "data: " + _json.dumps({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": res["finish_reason"]}],
+                                              "usage": _usage(res)}) + "\n\n"
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(events(), media_type="text/event-stream")
+        return {"id": rid, "object": "chat.completion", "created": created, "model": deployment,
+                "model_version": model_version,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": res["text"]},
+                             "finish_reason": res["finish_reason"]}],
+                "usage": _usage(res)}
+
+    @app.post("/v1/completions")
+    async def completions(request: Request):
+        t0 = time.perf_counter()
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return _err(400, "invalid_json", "request body must be valid JSON")
+        prompt = body.get("prompt") if isinstance(body, dict) else None
+        if isinstance(prompt, list):
+            prompt = prompt[0] if prompt else None
+        if not isinstance(prompt, str):
+            return _err(422, "contract_violation", "`prompt` must be a string")
+        rid = f"cmpl-{os.urandom(8).hex()}"
+        res, err = await _complete([{"role": "user", "content": prompt}], body, rid)
+        if err:
+            return err
+        latency.observe(time.perf_counter() - t0)
+        req_count.labels("200").inc()
+        return {"id": rid, "object": "text_completion", "created": int(time.time()), "model": deployment,
+                "choices": [{"index": 0, "text": res["text"], "finish_reason": res["finish_reason"]}], "usage": _usage(res)}
 
     @app.get("/metrics")
     def metrics():

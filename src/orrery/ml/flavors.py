@@ -177,6 +177,10 @@ FLAVORS: dict[str, type[Predictor]] = {
 def load_predictor(model_dir: str | Path) -> Predictor:
     manifest = read_manifest(Path(model_dir))
     flavor = manifest.get("flavor", "sklearn")
+    if flavor == "transformers":  # imported lazily: torch/transformers are optional
+        from .llm import TransformersPredictor
+
+        return TransformersPredictor(Path(model_dir), manifest)  # type: ignore[return-value]
     if flavor not in FLAVORS:
         raise ValueError(f"no runtime adapter for flavor '{flavor}'")
     return FLAVORS[flavor](Path(model_dir), manifest)

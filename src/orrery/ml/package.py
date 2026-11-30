@@ -21,7 +21,8 @@ from typing import Any
 
 MANIFEST = "orrery-model.json"
 FORMAT_VERSION = 1
-TRACKED_LIBS = ["orrery", "scikit-learn", "numpy", "pandas", "joblib", "xgboost", "lightgbm", "torch", "onnxruntime", "scipy"]
+TRACKED_LIBS = ["orrery", "scikit-learn", "numpy", "pandas", "joblib", "xgboost", "lightgbm", "torch", "onnxruntime", "scipy",
+                "transformers", "peft", "accelerate", "tokenizers", "bitsandbytes"]
 
 JSON_TYPES = {"integer": "integer", "number": "number", "boolean": "boolean", "string": "string", "datetime": "string"}
 

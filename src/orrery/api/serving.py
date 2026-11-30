@@ -22,6 +22,7 @@ from ..models import (
     Deployment,
     DeploymentRevision,
     Environment,
+    Job,
     Model,
     ModelVersion,
     ScenarioRun,
@@ -30,7 +31,7 @@ from ..models import (
     TrainingRun,
 )
 from ..services import deployments as svc
-from ..services import monitoring, testing
+from ..services import monitoring, preflight, testing  # noqa: F401  (preflight registers job handlers)
 from .common import ApiError, current_actor, fetch, project_for, serialize
 
 router = APIRouter()
@@ -52,6 +53,8 @@ class DeploymentIn(BaseModel):
     skip_quality_gates: bool = False
     reason: str | None = None
     simulate_failure: bool = Field(False, description="testing aid: make the rollout fail (AT-10)")
+    require_preflight: bool = Field(False, description="refuse unless a non-blocked preflight for this version and "
+                                                       "environment ran in the last 24 h")
 
 
 def _dep(db: Session, actor, dep_id: str) -> Deployment:
@@ -99,6 +102,16 @@ def create_deployment(body: DeploymentIn, actor=Depends(current_actor), db: Sess
     from ..services.lifecycle import default_environment
 
     env = fetch(db, Environment, body.environment_id, "environment") if body.environment_id else default_environment(db)
+    if body.require_preflight:
+        from ..services import preflight
+
+        last = preflight.latest_for(db, mv.id, env.id)
+        if last is None:
+            raise ApiError(409, "preflight_required", "run a preflight for this model version and environment first "
+                                                      "(POST /api/v1/preflight)")
+        if last["verdict"] == "blocked":
+            raise ApiError(409, "preflight_blocked", "the latest preflight is blocked: " + "; ".join(
+                c["title"] + " — " + c["detail"] for c in last["checks"] if c["status"] == "fail"), last)
     d = svc.create(db, actor, project_id=body.project_id, name=body.name, mv=mv, environment=env, replicas=body.replicas,
                    resources=body.resources, autoscaling=body.autoscaling, serving=body.serving, adapter=body.adapter,
                    auth_required=body.auth_required, skip_quality_gates=body.skip_quality_gates, reason=body.reason,
@@ -503,3 +516,65 @@ def synthetic_traffic(dep_id: str, body: dict[str, Any], actor=Depends(current_a
                  details={"mode": mode, "count": n, "status_codes": codes})
     return {"mode": mode, "sent": n, "status_codes": codes,
             "note": "Synthetic/fuzz inputs exercise robustness and the contract; they do not prove model quality."}
+
+
+# ------------------------------------------------------------------------------------------ readiness
+
+
+class PreflightIn(BaseModel):
+    project_id: str
+    model_version_id: str
+    environment_id: str | None = None
+    adapter: str = Field("process", pattern="^(process|docker|kubernetes)$")
+    replicas: int = Field(1, ge=1, le=64)
+    resources: dict[str, Any] = Field(default_factory=dict)
+    serving: dict[str, Any] = Field(default_factory=dict, description="e.g. {environment: 'isolated'}")
+    deployment_name: str | None = None
+    auth_required: bool = True
+    dry_run: bool = Field(True, description="start a throw-away model server and smoke-test it")
+
+
+@router.post("/preflight", status_code=202, tags=["deployments"])
+def start_preflight(body: PreflightIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    """Check that a model version can be deployed to an environment — before deploying it."""
+    from ..services.lifecycle import default_environment
+
+    project_for(db, actor, body.project_id)
+    mv = fetch(db, ModelVersion, body.model_version_id, "model version")
+    m = db.get(Model, mv.model_id)
+    if m.project_id != body.project_id:
+        raise ApiError(400, "cross_project", "model belongs to another project")
+    env = fetch(db, Environment, body.environment_id, "environment") if body.environment_id else default_environment(db)
+    job = preflight.start(db, actor, mv=mv, env=env, project_id=body.project_id, adapter=body.adapter,
+                          replicas=body.replicas, resources=body.resources, serving=body.serving,
+                          deployment_name=body.deployment_name, auth_required=body.auth_required, dry_run=body.dry_run)
+    db.flush()
+    return preflight.report(db, job) | {"status_url": f"/api/v1/preflight/{job.id}"}
+
+
+@router.get("/preflight/{job_id}", tags=["deployments"])
+def get_preflight(job_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+
+    job = fetch(db, Job, job_id, "preflight")
+    if job.kind != "preflight":
+        raise ApiError(404, "not_found", "no such preflight")
+    if job.project_id:
+        project_for(db, actor, job.project_id)
+    return preflight.report(db, job) | {"logs": job.logs}
+
+
+class PrepareIn(BaseModel):
+    project_id: str
+    model_version_id: str
+
+
+@router.post("/environments/{env_id}/prepare", status_code=202, tags=["deployments"])
+def prepare_environment(env_id: str, body: PrepareIn, actor=Depends(current_actor),
+                        db: Session = Depends(get_db, scope="function")):
+    """Build the model's isolated serving environment on the agent ahead of deployment (pinned library versions)."""
+
+    project_for(db, actor, body.project_id)
+    env = fetch(db, Environment, env_id, "environment")
+    mv = fetch(db, ModelVersion, body.model_version_id, "model version")
+    job = preflight.prepare_environment(db, actor, mv=mv, env=env, project_id=body.project_id)
+    return {"job_id": job.id, "status": job.status, "status_url": f"/api/v1/jobs/{job.id}"}

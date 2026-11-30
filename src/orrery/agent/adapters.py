@@ -98,7 +98,9 @@ class ProcessAdapter(Adapter):
         log.parent.mkdir(parents=True, exist_ok=True)
         serving = spec.get("serving") or {}
         bind = "127.0.0.1" if self.advertise_host in ("127.0.0.1", "localhost") else "0.0.0.0"
-        cmd = [sys.executable, "-m", "orrery.runtime.server", "--model-dir", str(model_dir), "--host", bind,
+        from .envs import python_for
+
+        cmd = [python_for(self.workdir, spec), "-m", "orrery.runtime.server", "--model-dir", str(model_dir), "--host", bind,
                "--port", str(port), "--deployment", spec["name"], "--model-version", str(spec.get("model_version", "?")),
                "--concurrency", str(serving.get("concurrency", 8)), "--timeout", str(serving.get("timeout_s", 30))]
         env = {k: v for k, v in os.environ.items() if not k.startswith("ORRERY_AGENT") and k != "ORRERY_SECRET_KEY"}

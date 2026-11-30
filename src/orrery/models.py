@@ -649,3 +649,53 @@ class AuditChainHead(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     seq: Mapped[int] = mapped_column(Integer, default=0)
     hash: Mapped[str] = mapped_column(String(64), default="0" * 64)
+
+
+class LLMConnection(Base):
+    """A named route in the LLM gateway: an external provider model or an internal fine-tuned deployment."""
+
+    __tablename__ = "llm_connections"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("llm"))
+    project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id"), index=True)  # None = all projects
+    name: Mapped[str] = mapped_column(String(120), unique=True)  # the `model` callers send
+    provider: Mapped[str] = mapped_column(String(40))  # openai|azure_openai|anthropic|openai_compatible|orrery
+    model: Mapped[str] = mapped_column(String(200))  # upstream model id / Azure deployment / Orrery deployment
+    base_url: Mapped[str | None] = mapped_column(String(500))
+    api_version: Mapped[str | None] = mapped_column(String(40))
+    secret_ref: Mapped[str | None] = mapped_column(String(300))
+    description: Mapped[str | None] = mapped_column(Text)
+    defaults: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # max_tokens, temperature, refusal_fallback
+    guardrails: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    pricing: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # input_per_mtok, output_per_mtok (USD)
+    rate_limit_rpm: Mapped[int | None] = mapped_column(Integer)
+    fallback: Mapped[str | None] = mapped_column(String(120))  # name of another connection
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts()
+
+
+class LLMRequestLog(Base):
+    """Metadata for every LLM gateway call (prompts/responses are not stored unless the connection opts in)."""
+
+    __tablename__ = "llm_requests"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("llr"))
+    ts: Mapped[datetime] = _ts()
+    connection_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    connection_name: Mapped[str] = mapped_column(String(120), index=True)
+    served_by: Mapped[str | None] = mapped_column(String(120))  # connection that answered (differs on fallback)
+    project_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    actor: Mapped[str | None] = mapped_column(String(200))
+    request_id: Mapped[str] = mapped_column(String(80), index=True)
+    provider: Mapped[str] = mapped_column(String(40))
+    upstream_model: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[int] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    redactions: Mapped[int] = mapped_column(Integer, default=0)
+    fallback_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    finish_reason: Mapped[str | None] = mapped_column(String(40))
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSON)

@@ -483,6 +483,10 @@ class Agent:
             raise RuntimeError("simulated deployment failure (requested for testing)")
         model_dir = self.fetch_model(spec["model_uri"], spec["model_digest"])
         self._log(jid, f"model {spec['model_digest'][:19]}… verified and unpacked\n")
+        if (spec.get("serving") or {}).get("environment") == "isolated" and spec.get("adapter", "process") == "process":
+            from . import envs
+
+            envs.prepare(self.workdir, model_dir, spec["model_digest"], log=lambda m: self._log(jid, m + "\n"))
         ad = self.adapter(spec.get("adapter", "process"))
         example = read_manifest(model_dir).get("input_example")
         started: list[dict[str, Any]] = []
@@ -566,3 +570,174 @@ class Agent:
             self.adapter(inst.get("adapter", "process")).stop(inst)
         self._save_state()
         return {"stopped": len((dep or {}).get("instances", []))}
+
+    # --- environment preparation & readiness ---------------------------------------
+    def job_prepare_env(self, job, wd: Path) -> dict[str, Any]:
+        """Fetch + verify the model and build its isolated serving environment ahead of deployment."""
+        from . import envs
+
+        p, jid = job["payload"], job["id"]
+        model_dir = self.fetch_model(p["model_uri"], p["model_digest"])
+        self._log(jid, f"model {p['model_digest'][:19]}… verified\n")
+        info = envs.prepare(self.workdir, model_dir, p["model_digest"], log=lambda m: self._log(jid, m + "\n"),
+                            timeout_s=int(p.get("timeout_s", 1800)))
+        return {k: v for k, v in info.items() if k != "python"} | {"agent": self.name}
+
+    def job_preflight(self, job, wd: Path) -> dict[str, Any]:
+        """Check that this machine can run the model *before* deploying it (see services/preflight.py)."""
+        from . import envs
+
+        p, jid = job["payload"], job["id"]
+        checks: list[dict[str, Any]] = []
+
+        def add(cid: str, category: str, title: str, status: str, detail: str, remediation: str | None = None, **data):
+            checks.append({"id": cid, "category": category, "title": title, "status": status, "detail": detail,
+                           "remediation": remediation, **({"data": data} if data else {})})
+            self._log(jid, f"[{status.upper():4}] {title}: {detail}\n")
+
+        adapter = p.get("adapter", "process")
+        serving = p.get("serving") or {}
+        replicas = int(p.get("replicas", 1))
+        res = p.get("resources") or {}
+        caps = detect_capabilities()
+        # 1. serving tooling
+        if adapter not in caps.get("adapters", []):
+            add("adapter", "environment", f"{adapter} adapter", "fail", f"'{adapter}' is not available on agent {self.name}",
+                "install Docker/kubectl on this machine, or choose the process adapter / another environment")
+        elif adapter == "docker":
+            tool = shutil.which("docker") or shutil.which("podman")
+            r = subprocess.run([tool, "info", "--format", "{{.ServerVersion}}"], capture_output=True, text=True, timeout=30)
+            add("adapter", "environment", "container engine", "pass" if r.returncode == 0 else "fail",
+                f"{Path(tool).name} {r.stdout.strip()}" if r.returncode == 0 else (r.stderr.strip()[:300] or "engine not running"),
+                None if r.returncode == 0 else "start the Docker daemon (or Podman) and make sure this user may use it")
+        elif adapter == "kubernetes":
+            r = subprocess.run(["kubectl", "auth", "can-i", "create", "deployments"], capture_output=True, text=True, timeout=30)
+            ok = r.returncode == 0 and r.stdout.strip() == "yes"
+            add("adapter", "environment", "Kubernetes access", "pass" if ok else "fail",
+                "kubectl may create deployments" if ok else (r.stderr.strip() or r.stdout.strip())[:300],
+                None if ok else "grant the agent's service account RBAC to manage deployments/services in its namespace")
+        else:
+            add("adapter", "environment", "process adapter", "pass", f"model servers run as local processes on {self.name}")
+        # 2. model artifact
+        t0 = time.time()
+        try:
+            model_dir = self.fetch_model(p["model_uri"], p["model_digest"])
+        except Exception as e:  # noqa: BLE001
+            add("artifact", "model", "model package", "fail", f"{type(e).__name__}: {e}",
+                "re-register the model version; the stored artifact does not match its recorded digest")
+            return {"checks": checks, "agent": self.name}
+        size_mb = sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file()) / 2**20
+        add("artifact", "model", "model package", "pass",
+            f"downloaded and SHA-256 verified ({size_mb:.1f} MB) in {time.time() - t0:.1f}s", size_mb=round(size_mb, 2))
+        manifest = read_manifest(model_dir)
+        # 3. disk
+        free_gb = shutil.disk_usage(self.workdir).free / 2**30
+        need_gb = max(1.0, size_mb * 3 / 1024)
+        add("disk", "environment", "free disk space", "pass" if free_gb >= need_gb else "fail",
+            f"{free_gb:.1f} GB free in {self.workdir} (needs ≈{need_gb:.1f} GB)",
+            None if free_gb >= need_gb else "free disk space or point the agent workdir at a larger volume", free_gb=round(free_gb, 2))
+        # 4. libraries
+        isolated = serving.get("environment") == "isolated"
+        cmp = envs.compare_libraries((manifest.get("environment") or {}).get("libraries") or {})
+        bad = [c for c in cmp if c["status"] in ("missing", "major")]
+        drift = [c for c in cmp if c["status"] == "minor"]
+        listing = ", ".join(f"{c['library']} {c['installed'] or '—'}≠{c['required']}" for c in (bad + drift)[:6])
+        if bad and not isolated:
+            add("libraries", "environment", "library compatibility", "fail", f"incompatible libraries: {listing}",
+                "deploy with serving.environment='isolated' (Orrery installs the exact versions), install them on the "
+                "agent, or use a container image built for this model", libraries=cmp)
+        elif bad or drift:
+            add("libraries", "environment", "library compatibility", "warn",
+                f"versions differ from training: {listing}" + (" — the isolated environment will pin them" if isolated else ""),
+                None if isolated else "consider serving.environment='isolated' to pin the training versions", libraries=cmp)
+        else:
+            add("libraries", "environment", "library compatibility", "pass",
+                f"{len(cmp)} libraries match the training environment", libraries=cmp)
+        if isolated:
+            ready = envs.is_prepared(self.workdir, p["model_digest"])
+            add("isolated_env", "environment", "isolated environment", "pass" if ready else "warn",
+                "prepared and cached" if ready else "not prepared yet — it will be built during deployment (slower rollout)",
+                None if ready else "run 'Prepare environment' first so the rollout does not wait for package installs")
+        # 5. accelerators
+        gpus = caps.get("gpus") or []
+        wants_gpu = bool(res.get("gpu")) or manifest.get("method") == "qlora"
+        if wants_gpu and not gpus:
+            add("gpu", "environment", "GPU", "fail", "the model/resources require a GPU but none was detected",
+                "deploy to an environment whose agent runs on a GPU machine (nvidia-smi must work)")
+        elif manifest.get("flavor") == "transformers":
+            add("gpu", "environment", "accelerator", "pass" if gpus else "warn",
+                ", ".join(gpus) if gpus else "no GPU — text generation will run on CPU (slow for large models)",
+                None if gpus else "use a GPU environment for production LLM serving")
+        if dry := bool(p.get("dry_run", True)):
+            self._dry_run(job, model_dir, manifest, add, replicas, res, isolated)
+        return {"checks": checks, "agent": self.name, "dry_run": dry,
+                "capabilities": {k: caps.get(k) for k in ("os", "python", "cpu_count", "memory_gb", "gpus", "adapters")}}
+
+    def _dry_run(self, job, model_dir: Path, manifest: dict[str, Any], add, replicas: int, res: dict[str, Any],
+                 isolated: bool) -> None:
+        """Start a throw-away model server, smoke-test it, measure load time / memory / latency, then stop it."""
+        jid = job["id"]
+        p = job["payload"]
+        spec = {"name": f"preflight-{jid[-8:]}", "revision": 0, "model_digest": p["model_digest"],
+                "serving": {**(p.get("serving") or {}), **({"environment": "isolated"} if isolated else {})},
+                "model_version": "preflight"}
+        if isolated:
+            from . import envs
+
+            try:
+                envs.prepare(self.workdir, model_dir, p["model_digest"], log=lambda m: self._log(jid, m + "\n"))
+            except Exception as e:  # noqa: BLE001
+                add("dry_run", "runtime", "dry run", "fail", f"could not prepare isolated environment: {e}",
+                    "check network access to the package index or install the libraries on the agent")
+                return
+        ad = self.adapter("process")
+        inst = None
+        t0 = time.time()
+        try:
+            inst = ad.start(spec, model_dir, 0)
+            Adapter.wait_ready(inst["url"], float(p.get("ready_timeout_s", 180)), inst, ad)
+            load_s = time.time() - t0
+            add("load", "runtime", "model loads", "pass", f"runtime ready in {load_s:.1f}s", load_s=round(load_s, 2))
+        except Exception as e:  # noqa: BLE001
+            add("load", "runtime", "model loads", "fail", f"{type(e).__name__}: {str(e)[:400]}",
+                "open the runtime log in the preflight details; usually a missing library or not enough memory")
+            if inst:
+                ad.stop(inst)
+            return
+        try:
+            example = manifest.get("input_example")
+            t1 = time.perf_counter()
+            if example:
+                self._smoke(inst["url"], example)
+                add("smoke", "runtime", "smoke test", "pass",
+                    f"input example answered in {(time.perf_counter() - t1) * 1000:.0f} ms")
+            else:
+                add("smoke", "runtime", "smoke test", "warn", "the model has no input example, so no test prediction ran",
+                    "register the model with an input example")
+            try:
+                self.client.event(jid, "reachability_probe", {"url": inst["url"]})
+            except Exception as e:  # noqa: BLE001
+                log.debug("probe event failed: %s", e)
+            st = ad.stats(inst) or {}
+            mem = float(st.get("memory_mb") or 0)
+            if mem:
+                try:
+                    import psutil
+
+                    avail = psutil.virtual_memory().available / 2**20
+                except Exception:  # noqa: BLE001
+                    avail = 0
+                limit = float(res.get("memory_mb") or 0)
+                need = mem * replicas
+                status, rem = "pass", None
+                if limit and mem > limit:
+                    status, rem = "fail", f"raise resources.memory_mb above {mem * 1.3:.0f}"
+                elif avail and need > avail * 0.9:
+                    status, rem = "fail", "reduce replicas or use a machine with more memory"
+                elif avail and need > avail * 0.6:
+                    status, rem = "warn", "little memory headroom for the requested replicas"
+                add("memory", "runtime", "memory fit", status,
+                    f"one replica uses ≈{mem:.0f} MB; {replicas} replica(s) need ≈{need:.0f} MB of {avail:.0f} MB available"
+                    + (f" (limit {limit:.0f} MB)" if limit else ""), rem, replica_mb=round(mem, 1))
+        finally:
+            ad.stop(inst)

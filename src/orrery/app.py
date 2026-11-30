@@ -236,14 +236,18 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
 
     if mode in ("all", "gateway"):
         from .gateway import router as gateway_router
+        from .llm_gateway import router as llm_router
 
         app.include_router(gateway_router)
+        app.include_router(llm_router)
 
     if mode in ("all", "api"):
         from .api import auth, infra, ml, ops, serving, workspace
         from .api import automation as automation_api
+        from .api import llm as llm_api
 
-        for r in (auth.router, workspace.router, ml.router, infra.router, serving.router, ops.router, automation_api.router):
+        for r in (auth.router, workspace.router, ml.router, infra.router, serving.router, ops.router, automation_api.router,
+                  llm_api.router):
             app.include_router(r, prefix="/api/v1")
 
         if CONSOLE_DIR.exists() and (CONSOLE_DIR / "index.html").exists():

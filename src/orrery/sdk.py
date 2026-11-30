@@ -103,6 +103,23 @@ class Client:
         return Prediction(d["outputs"], d.get("model_version"), d.get("request_id"), d.get("latency_ms"),
                           d.get("revision"), d)
 
+    def chat(self, model: str, prompt: str | list[dict[str, Any]], *, system: str | None = None,
+             raw: bool = False, **params: Any) -> Any:
+        """Call any LLM through the gateway (an LLM connection or a fine-tuned deployment) and return the reply text.
+
+        ``prompt`` is a string or a list of OpenAI-style messages; extra params (max_tokens, temperature, …) pass
+        through. ``raw=True`` returns the full OpenAI-format response, including ``orrery`` metadata.
+        """
+        messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else list(prompt)
+        if system:
+            messages = [{"role": "system", "content": system}, *messages]
+        d = self._json("POST", "/llm/v1/chat/completions", json={"model": model, "messages": messages, **params},
+                       retry=True)
+        return d if raw else d["choices"][0]["message"]["content"]
+
+    def create_llm_connection(self, name: str, provider: str, model: str, **kw: Any) -> dict[str, Any]:
+        return self._json("POST", "/api/v1/llm/connections", json={"name": name, "provider": provider, "model": model, **kw})
+
     def feedback(self, deployment: str, request_id: str, label: Any) -> dict[str, Any]:
         return self._json("POST", f"/inference/v1/deployments/{deployment}/feedback",
                           json={"request_id": request_id, "label": label})
