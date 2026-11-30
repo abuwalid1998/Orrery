@@ -1,6 +1,7 @@
-import { Cpu, Plus, Server } from "lucide-react";
+import { ClipboardCheck, Cpu, Plus, Server } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
+import { ReadinessModal } from "../components/Preflight";
 import { Badge, Button, Card, CodeBlock, Empty, Field, Modal, PageHead } from "../components/ui";
 import { fmt, useApp, useFetch } from "../hooks";
 
@@ -11,6 +12,7 @@ export default function Environments() {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ name: "", type: "remote", description: "", max_replicas: "" });
   const [created, setCreated] = useState<any>(null);
+  const [checking, setChecking] = useState<any>(null);
   const create = async () => {
     try {
       const e = await api.post("environments", { name: f.name, type: f.type, description: f.description, quota: f.max_replicas ? { max_replicas: Number(f.max_replicas) } : {} });
@@ -23,12 +25,13 @@ export default function Environments() {
         actions={<Button kind="primary" icon={<Plus />} onClick={() => setOpen(true)}>Register environment</Button>} />
       <div className="grid g2">{(envs || []).map((e) => (
         <Card key={e.id} title={<span className="row"><Server size={17} color="var(--brass)" />{e.name}</span>} sub={e.description || e.type}
-          actions={<><span className="chip">{e.type}</span><Badge>{e.status}</Badge></>}>
+          actions={<><span className="chip">{e.type}</span><Badge>{e.status}</Badge><Button size="sm" icon={<ClipboardCheck />} onClick={() => setChecking(e)}>Check readiness</Button></>}>
           <div className="row wrap small mb">
             <span className="muted">adapters</span>{(e.capabilities?.adapters || []).map((a: string) => <span key={a} className="chip">{a}</span>)}
             <span className="muted">· {e.active_deployments} deployments · {e.queued_jobs} queued</span>
             {e.quota?.max_replicas && <span className="chip">quota {e.quota.max_replicas} replicas</span>}
           </div>
+          {e.capabilities?.frameworks && <div className="row wrap tiny mb"><span className="muted">frameworks</span>{Object.entries(e.capabilities.frameworks).filter(([, v]) => v).map(([k, v]) => <span key={k} className="chip">{k} {String(v)}</span>)}</div>}
           {e.agents.length === 0 ? <div className="small muted">No agent connected yet.</div> :
             <table className="table"><tbody>{e.agents.map((a: any) => (
               <tr key={a.id}><td><div style={{ fontWeight: 600 }}>{a.name}</div><div className="tiny muted">{a.hostname} · v{a.version || "?"}</div></td>
@@ -50,6 +53,7 @@ export default function Environments() {
           <Field label="Replica quota" hint="optional capacity guard"><input className="input" type="number" value={f.max_replicas} onChange={(e) => setF({ ...f, max_replicas: e.target.value })} /></Field>
         </Modal>
       )}
+      {checking && <ReadinessModal env={checking} onClose={() => setChecking(null)} />}
       {created && (
         <Modal wide title={`Connect an agent to ${created.name}`} onClose={() => setCreated(null)} footer={<Button kind="primary" onClick={() => setCreated(null)}>Done</Button>}>
           <div className="small">The enrollment token is shown <b>once</b>. Run one of these on the target machine — the agent dials out to this control plane:</div>

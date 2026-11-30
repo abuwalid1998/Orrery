@@ -221,12 +221,18 @@ def snippets(model: str, base_url: str = Query(..., description="public base URL
         "python_openai": (
             "from openai import OpenAI\n\n"
             f'client = OpenAI(base_url="{url}", api_key="<ORRERY_API_KEY>")\n'
-            f'resp = client.chat.completions.create(model="{model}", messages=[{{"role": "user", "content": "Hello!"}}])\n'
+            "resp = client.chat.completions.create(\n"
+            f'    model="{model}",\n'
+            '    messages=[{"role": "user", "content": "Hello!"}],\n'
+            ")\n"
             "print(resp.choices[0].message.content)\n"),
         "javascript_openai": (
             'import OpenAI from "openai";\n\n'
             f'const client = new OpenAI({{ baseURL: "{url}", apiKey: process.env.ORRERY_API_KEY }});\n'
-            f'const resp = await client.chat.completions.create({{ model: "{model}", messages: [{{ role: "user", content: "Hello!" }}] }});\n'
+            "const resp = await client.chat.completions.create({\n"
+            f'  model: "{model}",\n'
+            '  messages: [{ role: "user", content: "Hello!" }],\n'
+            "});\n"
             "console.log(resp.choices[0].message.content);\n"),
         "curl": (
             f"curl {url}/chat/completions \\\n"

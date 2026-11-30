@@ -49,8 +49,8 @@ def P(name: str, type: str, default: Any, *, min: float | None = None, max: floa
     """A typed hyperparameter. ``tune`` is the search space used by automatic tuning (list or [lo, hi])."""
     return {k: v for k, v in {"name": name, "type": type, "default": default, "min": min, "max": max,
                               "choices": choices, "log": log, "description": desc, "tune": tune,
-                              "nullable": nullable, "advanced": advanced}.items() if v not in (None, False, "")
-            or k in ("name", "type", "default")}
+                              "nullable": nullable, "advanced": advanced}.items()
+            if (v is not None and v is not False and v != "") or k in ("name", "type", "default")}
 
 
 @dataclass

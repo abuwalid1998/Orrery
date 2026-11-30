@@ -1,5 +1,5 @@
 import {
-  Activity, Bell, BookOpen, Boxes, CalendarClock, Compass, GraduationCap, HelpCircle, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
+  Activity, Bell, BookOpen, Bot, Boxes, CalendarClock, Compass, GraduationCap, HelpCircle, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
   ScrollText, Settings, ShieldCheck, Siren, Sun, Telescope, Workflow,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -20,6 +20,7 @@ import { DeploymentDetail, Deployments } from "./pages/Deployments";
 import Monitoring from "./pages/Monitoring";
 import Testing from "./pages/Testing";
 import Automation from "./pages/Automation";
+import LLM from "./pages/LLM";
 import GettingStarted from "./pages/GettingStarted";
 import Tour from "./components/Tour";
 import Alerts from "./pages/Alerts";
@@ -29,7 +30,7 @@ import SettingsPage from "./pages/Settings";
 const NAV: { section: string; items: [string, string, any][] }[] = [
   { section: "Observe", items: [["/start", "Get started", GraduationCap], ["/", "Overview", LayoutDashboard], ["/projects", "Projects", FolderKanban]] },
   { section: "Build", items: [["/data", "Data & Datasets", Database], ["/pipelines", "Pipelines", Workflow],
-    ["/training", "Training Jobs", Cpu], ["/experiments", "Experiments", FlaskConical], ["/models", "Model Registry", Boxes]] },
+    ["/training", "Training Jobs", Cpu], ["/experiments", "Experiments", FlaskConical], ["/models", "Model Registry", Boxes], ["/llm", "LLM Studio", Bot]] },
   { section: "Operate", items: [["/environments", "Environments", GitBranch], ["/deployments", "Deployments", Rocket],
     ["/monitoring", "Monitoring", Activity], ["/testing", "Shadow & Testing", Telescope], ["/automation", "Automation", CalendarClock]] },
   { section: "Govern", items: [["/alerts", "Alerts & Notifications", Siren], ["/audit", "Audit Logs", ScrollText],
@@ -125,6 +126,7 @@ function Shell() {
             <Route path="/monitoring" element={<Monitoring />} />
             <Route path="/testing" element={<Testing />} />
             <Route path="/automation" element={<Automation />} />
+            <Route path="/llm" element={<LLM />} />
             <Route path="/alerts" element={<Alerts />} />
             <Route path="/audit" element={<Audit />} />
             <Route path="/settings" element={<SettingsPage />} />

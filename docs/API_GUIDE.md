@@ -59,9 +59,10 @@ curl -s http://localhost:8600/inference/v1/deployments/churn/predict \
 | Projects & secrets | `GET/POST /projects` · `GET/PATCH /projects/{id}` · `POST /projects/{id}/members` · `GET/PUT/DELETE /secrets` |
 | Data | `GET /connectors` · `GET/POST /data-sources` · `POST /data-sources/{id}/test` · `POST /datasets/ingest` · `POST /datasets/upload` · `GET /datasets` · `GET/PATCH /datasets/{id}` · `GET /datasets/{id}/preview` · `POST /datasets/{id}/validate` · `GET /datasets/{id}/validations` · `GET /validation-rules` |
 | Pipelines | `GET /pipeline-ops` · `GET/POST /pipelines` · `POST /pipeline-runs` · `GET /pipeline-runs[/{id}]` |
-| Training | `GET /training-templates` · `POST /training-runs` · `POST /training-runs/custom` · `GET /training-runs[/{id}]` · `GET /training-runs/{id}/logs` · `POST …/cancel` · `POST …/retry` · `GET /experiments` · `GET /experiments/{id}/runs` |
+| Training | `GET /training-tasks` · `GET /training-templates` · `POST /training/recommend` · `POST /training-runs` (`tuning`, nullable `target` for unsupervised) · `POST /training-runs/custom` · `GET /training-runs[/{id}]` · `GET /training-runs/{id}/logs` · `POST …/cancel` · `POST …/retry` · `GET /experiments` · `GET /experiments/{id}/runs` |
 | Registry | `GET/POST /models` · `GET /models/{id}` · `GET/POST /models/{id}/versions` · `POST /models/{id}/aliases` · `GET /model-versions/{id}` · `POST …/stage` · `POST …/evaluate` · `GET …/download` · `GET /evaluations/{id}` |
 | Environments | `GET/POST /environments` · `PATCH /environments/{id}` · `POST …/enrollment-token` · `POST /agents/{id}/revoke` · `GET /jobs[/{id}]` · `POST /jobs/{id}/cancel` |
+| Readiness | `POST /preflight` · `GET /preflight/{id}` · `POST /environments/{id}/prepare` · `require_preflight` on `POST /deployments` |
 | Deployments | `GET/POST /deployments` · `GET/DELETE /deployments/{id}` · `POST …/update` · `POST …/scale` · `POST …/resources` · `PUT …/autoscaling` · `POST …/rollback` · `POST …/canary/{weight\|promote\|abort}` · `GET …/manifests` · `GET …/integration` |
 | Testing | `GET/POST /shadow-tests` · `GET /shadow-tests/{id}/report` · `POST /shadow-tests/{id}/{pause\|resume\|stop\|promote}` · `GET/POST /scenario-suites` · `POST /scenario-suites/{id}/run` · `POST /deployments/{id}/synthetic-traffic` |
 | Monitoring | `GET /deployments/{id}/metrics` · `…/drift` · `…/quality` · `…/predictions` · `…/monitoring-profile` · `GET /reports/{kind}` · `GET /overview` |
@@ -71,3 +72,5 @@ curl -s http://localhost:8600/inference/v1/deployments/churn/predict \
 | Audit | `GET /audit-events` · `GET /audit-events/verify` · `GET /audit-events/export` |
 | Agent protocol | `POST /agents/register` · `POST /agent/heartbeat` · `POST /agent/jobs/claim` · `POST /agent/jobs/{id}/{log\|event\|complete\|fail}` · `GET/POST /agent/artifacts` · `GET /artifacts/signed` |
 | Inference | `POST /inference/v1/deployments/{name}/predict` · `…/batch` · `…/feedback` · `GET …/health` · `GET …/openapi.json` |
+| LLM routes | `GET /llm/providers` · `GET/POST /llm/connections` · `PATCH/DELETE /llm/connections/{id}` · `POST …/test` · `GET /llm/usage` · `GET /llm/requests` · `GET /llm/snippets` |
+| LLM gateway (OpenAI-compatible, no `/api/v1` prefix) | `GET /llm/v1/models` · `POST /llm/v1/chat/completions` · `POST /llm/v1/embeddings` — see [LLM_GUIDE.md](LLM_GUIDE.md) |

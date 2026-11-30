@@ -26,8 +26,11 @@ Status key: ✅ implemented & tested · 🟢 implemented · 🟡 partial · 🗺
 | FR-FE-02 (visual) | Visual composition | 🟡 | DAG visualisation; editing is code-first |
 | FR-FE-06 | Scheduled & event-triggered pipelines | ✅ | `pipeline` schedules, `test_due_cron_schedule_fires_pipeline` |
 | FR-TRAIN-01..03 | Templates/custom code, local/remote/cluster, resource limits | ✅ | AT-03, AT-04 |
-| FR-TRAIN-04 | sklearn, XGBoost, LightGBM, PyTorch, TF, HF via adapters | 🟡 | sklearn/XGB/LGBM/PyTorch ✅; TF/HF 🗺️ |
-| FR-TRAIN-05 | LoRA/QLoRA fine-tuning | 🗺️ | |
+| FR-TRAIN-04 | sklearn, XGBoost, LightGBM, PyTorch, TF, HF via adapters | 🟡 | sklearn/XGB/LGBM/PyTorch/HF transformers ✅; TF 🗺️ |
+| FR-TRAIN-05 | LoRA/QLoRA fine-tuning | ✅ | `ml/llm.py`, `tests/test_llm.py::test_finetune_llm_deploy_and_chat` |
+| Training (ext.) | Learning types, algorithm advisor, typed params, auto-tuning, unsupervised tasks | ✅ | `ml/templates.py`, `services/advisor.py`, `tests/test_model_builder.py` |
+| Serving (ext.) | OpenAI-compatible LLM gateway: providers, guardrails, fallback, usage | ✅ | `llm_gateway.py`, `tests/test_llm.py` |
+| Deployment (ext.) | Readiness preflight, isolated environments | ✅ | `services/preflight.py`, `agent/envs.py`, `tests/test_preflight.py` |
 | FR-TRAIN-06/07 | Code rev, params, env, data version, seed; metrics/logs/artifacts | ✅ | `TrainingRun`, metric streaming |
 | FR-TRAIN-08 | Stop/cancel/retry/inspect | ✅ | cancel via lease channel, retry/retrain |
 | FR-TRAIN-09 | Distributed training | 🗺️ | |

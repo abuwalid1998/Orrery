@@ -2,6 +2,7 @@ import { Boxes, CheckCircle2, Download, Rocket, ShieldCheck, Tag, XCircle } from
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
+import { PreflightReport, usePreflight } from "../components/Preflight";
 import { Badge, Button, Card, CodeBlock, Empty, Field, KV, Modal, PageHead, Tabs } from "../components/ui";
 import { fmt, useApp, useFetch } from "../hooks";
 
@@ -173,21 +174,31 @@ export function DeployModal({ mv, model, onClose }: { mv: any; model: any; onClo
   const { project, toast } = useApp();
   const [envs] = useFetch<any[]>("environments");
   const nav = useNavigate();
-  const [f, setF] = useState<any>({ name: model.name.toLowerCase().replace(/[^a-z0-9-]/g, "-"), environment_id: "", replicas: 1, adapter: "process", memory_mb: 512, timeout_s: 30, auth_required: true, autoscale: false, min: 1, max: 4, rps: 20, skip: mv.stage === "candidate", reason: "" });
+  const [f, setF] = useState<any>({ name: model.name.toLowerCase().replace(/[^a-z0-9-]/g, "-"), environment_id: "", replicas: 1, adapter: "process", memory_mb: 512, timeout_s: 30, auth_required: true, autoscale: false, min: 1, max: 4, rps: 20, skip: mv.stage === "candidate", reason: "",
+    isolated: false, override_blocked: false });
+  const pf = usePreflight();
+  const serving = () => ({ timeout_s: Number(f.timeout_s), ...(f.isolated ? { environment: "isolated" } : {}) });
+  const check = () => pf.run({ project_id: project.id, model_version_id: mv.id, environment_id: f.environment_id || null, adapter: f.adapter,
+    replicas: Number(f.replicas), resources: { memory_mb: Number(f.memory_mb) }, serving: serving(), deployment_name: f.name, auth_required: f.auth_required });
+  const blocked = pf.report?.complete && pf.report.verdict === "blocked";
   const submit = async () => {
     try {
       const d = await api.post("deployments", {
         project_id: project.id, name: f.name, model_version_id: mv.id, environment_id: f.environment_id || null, replicas: Number(f.replicas),
-        adapter: f.adapter, resources: { memory_mb: Number(f.memory_mb) }, serving: { timeout_s: Number(f.timeout_s) }, auth_required: f.auth_required,
+        adapter: f.adapter, resources: { memory_mb: Number(f.memory_mb) }, serving: serving(), auth_required: f.auth_required,
         autoscaling: f.autoscale ? { enabled: true, min_replicas: Number(f.min), max_replicas: Number(f.max), target_rps_per_replica: Number(f.rps) } : {},
         skip_quality_gates: f.skip, reason: f.reason || null,
+        require_preflight: !!pf.report?.complete && !blocked,
       });
       toast("Deployment started"); nav(`/deployments/${d.id}`);
     } catch (e: any) { toast(e.message, "err"); }
   };
   const env = (envs || []).find((e) => e.id === f.environment_id) || envs?.[0];
   return (
-    <Modal wide title={`Deploy ${model.name} v${mv.version}`} onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" icon={<Rocket />} onClick={submit}>Deploy</Button></>}>
+    <Modal wide title={`Deploy ${model.name} v${mv.version}`} onClose={onClose} footer={<>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button icon={<ShieldCheck />} disabled={pf.busy} onClick={check}>{pf.busy ? "Checking…" : pf.report ? "Re-check readiness" : "Check readiness"}</Button>
+      <Button kind="primary" icon={<Rocket />} onClick={submit} disabled={blocked && !f.override_blocked}>{pf.report?.complete && !blocked ? "Deploy (checked)" : "Deploy"}</Button></>}>
       <div className="grid g2">
         <Field label="Endpoint name" hint="stable public slug"><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Target environment"><select value={f.environment_id} onChange={(e) => setF({ ...f, environment_id: e.target.value })}>
@@ -199,6 +210,7 @@ export function DeployModal({ mv, model, onClose }: { mv: any; model: any; onClo
         <Field label="Timeout (s)"><input className="input" type="number" value={f.timeout_s} onChange={(e) => setF({ ...f, timeout_s: e.target.value })} /></Field>
       </div>
       <label className="check"><input type="checkbox" checked={f.auth_required} onChange={(e) => setF({ ...f, auth_required: e.target.checked })} /> Require API key on the endpoint</label>
+      <label className="check"><input type="checkbox" checked={f.isolated} onChange={(e) => setF({ ...f, isolated: e.target.checked })} /> Isolated serving environment — pin the exact library versions the model was trained with</label>
       <label className="check"><input type="checkbox" checked={f.autoscale} onChange={(e) => setF({ ...f, autoscale: e.target.checked })} /> Autoscale on request rate</label>
       {f.autoscale && <div className="grid g3"><Field label="Min"><input className="input" type="number" value={f.min} onChange={(e) => setF({ ...f, min: e.target.value })} /></Field>
         <Field label="Max"><input className="input" type="number" value={f.max} onChange={(e) => setF({ ...f, max: e.target.value })} /></Field>
@@ -206,6 +218,9 @@ export function DeployModal({ mv, model, onClose }: { mv: any; model: any; onClo
       {mv.stage === "candidate" && <>
         <div className="small" style={{ color: "var(--amber)" }}>This version has not passed quality gates. Deploying requires an audited override.</div>
         <Field label="Override reason"><input className="input" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="e.g. staging smoke test" /></Field></>}
+      {!pf.report && <div className="tiny muted">Tip: <b>Check readiness</b> runs a preflight on the target — artifact integrity, libraries, disk, memory and a dry-run smoke test — before anything changes.</div>}
+      <PreflightReport report={pf.report} busy={pf.busy} />
+      {blocked && <label className="check" style={{ color: "var(--red)" }}><input type="checkbox" checked={f.override_blocked} onChange={(e) => setF({ ...f, override_blocked: e.target.checked })} /> Deploy anyway (the rollout will probably fail; the previous revision stays live)</label>}
     </Modal>
   );
 }

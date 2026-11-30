@@ -43,9 +43,9 @@ def _env(home: Path | None, **kw) -> None:
 
 @app.command()
 def up(
-    host: str = typer.Option("127.0.0.1", help="interface to bind (0.0.0.0 to expose on the network)"),
-    port: int = typer.Option(8600),
-    home: Path | None = typer.Option(None, help="data directory (default ~/.orrery)"),
+    host: str = typer.Option("127.0.0.1", envvar="ORRERY_HOST", help="interface to bind (0.0.0.0 to expose on the network)"),
+    port: int = typer.Option(8600, envvar="ORRERY_PORT"),
+    home: Path | None = typer.Option(None, envvar="ORRERY_HOME", help="data directory (default ~/.orrery)"),
     no_agent: bool = typer.Option(False, help="do not start the embedded local agent"),
     open_browser: bool = typer.Option(False, "--open", help="open the console in a browser"),
 ):

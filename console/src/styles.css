@@ -220,7 +220,8 @@ table.table { width: 100%; border-collapse: collapse; }
 .modal-back { position: fixed; inset: 0; background: rgba(3, 6, 14, 0.62); backdrop-filter: blur(3px); display: grid; place-items: center; z-index: 50; padding: 20px; animation: fade .15s; }
 .modal { width: min(620px, 100%); max-height: 90vh; overflow: auto; animation: rise .18s; }
 .modal.wide { width: min(900px, 100%); }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 18px; border-top: 1px solid var(--border); }
+.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 18px; border-top: 1px solid var(--border); position: sticky; bottom: 0; background: var(--surface); z-index: 2; }
+.modal > .card-head { position: sticky; top: 0; background: var(--surface); z-index: 2; }
 @keyframes fade { from { opacity: 0 } }
 @keyframes rise { from { transform: translateY(8px); opacity: 0 } }
 
@@ -283,3 +284,32 @@ table.table { width: 100%; border-collapse: collapse; }
 .help-menu a:hover, .help-menu button:hover { background: var(--surface-2); }
 .help-menu svg { width: 16px; height: 16px; color: var(--brass); }
 @media (prefers-reduced-motion: reduce) { .tour-spot { transition: none; } }
+
+/* ---- Model Builder / LLM ------------------------------------------------------------- */
+.stepper { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+.stepper .step { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--muted); font: 500 12.5px var(--font-body); cursor: default; }
+.stepper .step .num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border-strong); font-size: 11px; }
+.stepper .step.active { color: var(--text); border-color: var(--brass); }
+.stepper .step.active .num { background: var(--brass); color: var(--brass-ink); border-color: var(--brass); }
+.stepper .step.done { color: var(--text-2); cursor: pointer; }
+.stepper .step.done .num { background: color-mix(in srgb, var(--green) 25%, transparent); border-color: var(--green); }
+.choice { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 12px 14px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; transition: border-color .12s, background .12s; font: inherit; width: 100%; }
+.choice:hover:not(:disabled) { border-color: var(--border-strong); }
+.choice.on { border-color: var(--brass); background: color-mix(in srgb, var(--brass) 9%, var(--surface-2)); }
+.choice:disabled { opacity: .55; cursor: not-allowed; }
+.choice .row { width: 100%; }
+.choice .rank { font: 600 12px var(--font-mono); color: var(--brass); }
+.chip.click { cursor: pointer; user-select: none; }
+.chip.on { border-color: var(--red); color: var(--red); text-decoration: line-through; }
+.checklist { display: flex; flex-direction: column; gap: 6px; }
+.checklist .item { display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); }
+.checklist .item.fail { border-color: color-mix(in srgb, var(--red) 55%, var(--border)); }
+.checklist .item.warn { border-color: color-mix(in srgb, var(--amber) 55%, var(--border)); }
+.checklist .item svg { width: 16px; height: 16px; margin-top: 2px; }
+.chat { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; padding: 4px; }
+.chat .msg { max-width: 85%; padding: 9px 12px; border-radius: 12px; white-space: pre-wrap; font-size: 13.5px; line-height: 1.5; }
+.chat .msg.user { align-self: flex-end; background: color-mix(in srgb, var(--brass) 18%, var(--surface-2)); }
+.chat .msg.assistant { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--border); }
+.chat .meta { font-size: 11px; color: var(--muted); margin-top: 4px; }

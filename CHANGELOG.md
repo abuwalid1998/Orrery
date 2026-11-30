@@ -2,6 +2,62 @@
 
 All notable changes to Orrery. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — "Lens" — 2026-11-30
+
+### Added
+- **Model Builder** (console: Training Jobs → *Build a model*): goal → algorithm → parameters → run.
+  - **Learning types**: supervised (classification, regression), unsupervised (clustering, anomaly detection,
+    dimensionality reduction) and generative (LLM fine-tuning). `GET /api/v1/training-tasks`.
+  - **Algorithm advisor** (`POST /api/v1/training/recommend`, `Client.recommend`). It infers the problem from
+    the dataset profile and ranks algorithms with reasons and suggested parameters. It handles class imbalance
+    (class weighting, F1 as the main metric) and estimates the anomaly rate from known labels.
+  - **Typed parameters**: every parameter has a type, default, range or choices and a description. The console
+    shows them as a form, and the API rejects bad values before a job is queued.
+  - **Auto-tuning**: cross-validated random or grid search over each parameter's search range for supervised
+    models, and automatic choice of the number of clusters by silhouette score.
+  - Train several candidates at once and compare them in the experiment view.
+- **Unsupervised models**:
+  - Algorithms: k-means, Gaussian mixture, BIRCH, Isolation Forest, Local Outlier Factor, One-class SVM, PCA.
+  - Metrics: silhouette / Davies-Bouldin / Calinski-Harabasz, plus ARI/NMI, precision/recall and ROC-AUC
+    against labels when you have them.
+  - Serving outputs: `cluster`, `is_anomaly` + `anomaly_score`, `components`.
+- **LLM fine-tuning** (`llm_finetune`, `pip install "orrery[llm]"`):
+  - Methods: LoRA, QLoRA (falls back to LoRA when there is no NVIDIA GPU) and full fine-tuning.
+  - Data: prompt/completion, instruction/input/output, chat `messages` or raw `text`.
+  - Loss only on the answer, held-out loss and perplexity versus the base model, sample generations, merged or
+    adapter-only packages.
+  - Evaluation metrics: perplexity, exact match, token F1.
+- **OpenAI-compatible serving** of fine-tuned models: `/v1/chat/completions`, `/v1/completions` and `/v1/models`
+  on the model server.
+- **LLM gateway** (`/llm/v1`): one OpenAI-compatible endpoint.
+  - Providers: OpenAI, Azure OpenAI, Anthropic (official SDK, server-side refusal fallback on by default),
+    OpenAI-compatible servers (vLLM, Ollama, LM Studio, TGI) and fine-tuned deployments.
+  - Controls: PII redaction, blocked terms, input limits, enforced system prompts, per-key rate limits and
+    fallback routes.
+  - Reporting: token, cost and latency logs and Prometheus metrics.
+  - Embeddings pass-through; `Client.chat()`.
+  - Console **LLM Studio**: routes, playground, usage & cost, integration snippets, fine-tuning.
+- **Deployment readiness (preflight)**: `POST /api/v1/preflight`.
+  - Platform checks: agent, adapter, quota, capacity, gates, provenance, contract, frameworks, endpoint name,
+    credentials.
+  - Agent checks: Docker/Kubernetes access, artifact SHA-256, disk, library versions versus training, GPU, and a
+    dry run that loads the model, smoke-tests it and measures memory per replica. The gateway is also checked
+    against the dry-run server.
+  - Verdict `ready` / `ready_with_warnings` / `blocked`. `require_preflight` on deployment creation enforces it.
+- **Isolated per-model serving environments** (`serving.environment: "isolated"`): a virtual environment per
+  model digest that pins the training library versions. It can be prepared ahead of time with
+  `POST /api/v1/environments/{id}/prepare`.
+- Agents report installed ML frameworks and versions. Training templates are checked against the target
+  environment.
+- `python -m orrery` works without the `orrery` command on PATH (Windows).
+- Docs: [MODEL_BUILDING.md](docs/MODEL_BUILDING.md), [LLM_GUIDE.md](docs/LLM_GUIDE.md), and readiness in
+  [DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+### Changed
+- `orrery up` honours `ORRERY_PORT`, `ORRERY_HOST` and `ORRERY_HOME`.
+- Dialogs keep their header and footer visible while you scroll.
+- New dependency: `anthropic`. New extras: `llm`, `qlora`.
+
 ## [0.3.0] — "First Light" — 2026-11-30
 
 ### Added

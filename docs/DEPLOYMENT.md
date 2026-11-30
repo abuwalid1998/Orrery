@@ -65,6 +65,46 @@ helm install orrery deploy/helm/orrery \
    `--advertise-host` is the address the inference gateway uses to reach runtimes on this host.
    `--isolation docker` runs training in `--network none` containers.
 
+## Readiness: preflight and isolated environments
+
+Before a model goes live, check that the target can actually run it. **Environments → Check readiness**, the
+**Check readiness** button in the deploy dialog, or the API:
+
+```python
+pf = c._json("POST", "/api/v1/preflight", json={
+    "project_id": project_id, "model_version_id": version_id, "environment_id": env_id,
+    "adapter": "process", "replicas": 2, "resources": {"memory_mb": 2048},
+    "serving": {"environment": "isolated"}, "deployment_name": "credit-api"})
+report = c._wait(lambda: c._json("GET", f"/api/v1/preflight/{pf['id']}"), lambda r: r["complete"], 600, 1)
+print(report["verdict"])   # ready | ready_with_warnings | blocked
+```
+
+| Layer | Checks |
+|---|---|
+| Platform (instant) | an agent is connected · the adapter is offered · quota and requested memory fit · endpoint name is free |
+| Model | quality-gate stage · provenance (trained here vs. imported) · input/output contract · framework installed on the agent |
+| Environment (on the agent) | Docker daemon / Kubernetes RBAC (`kubectl auth can-i create deployments`) · artifact download + SHA-256 · free disk · library versions vs. the training environment (patch / minor / major / missing) · GPU when the model needs one · isolated environment prepared |
+| Dry run (on the agent) | starts a throw-away model server, waits for readiness, runs the input example, measures load time and memory per replica, checks the memory fit for the requested replicas, then stops the server |
+| Network | the gateway can reach the model server (catches firewalls and a wrong `--advertise-host`) · an inference API key exists for authenticated endpoints |
+
+Each check reports `pass`, `warn` or `fail` together with a remediation. Any `fail` makes the verdict `blocked`.
+Set `"require_preflight": true` on `POST /api/v1/deployments` to refuse a rollout without a non-blocked preflight
+for the same version and environment from the last 24 hours (the console sets it when you deploy after a check).
+
+### Isolated serving environments
+
+A model package records the exact library versions it was trained with. When a serving machine has different
+versions (for example scikit-learn 1.4 there, 1.5 at training time), deploy with
+`serving: {"environment": "isolated"}`:
+
+- The agent builds `<workdir>/envs/<digest>/`, a virtual environment layered on its own Python. Only the libraries
+  that differ are installed there, pinned to the training versions; everything else is inherited.
+- The model server runs with that environment's interpreter.
+- **Prepare** it ahead of time (`POST /api/v1/environments/{id}/prepare` or the console button), so the rollout
+  doesn't wait for `pip`. The environment is cached per model digest.
+- Installs go through your package index (`PIP_INDEX_URL`, proxies). In air-gapped sites, pre-build a container
+  image for the model and use the Docker or Kubernetes adapter instead.
+
 ## Configuration reference (`ORRERY_*`)
 
 | Variable | Default | Purpose |

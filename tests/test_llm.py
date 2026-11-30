@@ -169,11 +169,9 @@ def test_fallback_to_another_connection_when_upstream_is_down(client, server, up
 
 # ------------------------------------------------------------------------------------------ fine-tuning
 
-transformers = pytest.importorskip("transformers")
-pytest.importorskip("peft")
-
-
 def test_finetune_llm_deploy_and_chat(client, server, llm_project, api_key, tmp_path_factory):
+    pytest.importorskip("transformers")
+    pytest.importorskip("peft")
     import pandas as pd
     from tiny_llm import make_tiny_llm
 

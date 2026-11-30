@@ -21,6 +21,8 @@
 <p align="center">
   <a href="#-quickstart-60-seconds">Quickstart</a> ·
   <a href="docs/GETTING_STARTED.md">Getting started</a> ·
+  <a href="docs/MODEL_BUILDING.md">Build models</a> ·
+  <a href="docs/LLM_GUIDE.md">LLMs</a> ·
   <a href="#-a-tour">Tour</a> ·
   <a href="#-architecture">Architecture</a> ·
   <a href="#-run-it-anywhere">Run anywhere</a> ·
@@ -52,6 +54,9 @@ each on its own orbit** of versions, deployments and feedback, and you can see a
 | 🔐 **Accountable** | Argon2id, scoped API keys, encrypted secrets / Vault, and a **SHA-256 hash-chained audit trail** you can verify and export to your SIEM. |
 | 🤖 **Autopilot with guardrails** | Scheduled or alert-triggered retraining → quality gates → canary with automatic analysis → promote or abort. A regressing rollout rolls itself back. |
 | 🔌 **Plug-and-play for developers** | Every deployment ships a contract-generated OpenAPI spec plus cURL/Python/JS/TS/Java snippets, retry guidance and a playground. |
+| 🧠 **Models from scratch, guided** | The **Model Builder** asks what you want (supervised, unsupervised or generative), an advisor ranks algorithms for *your* data with reasons, parameters are typed and range-checked, and auto-tuning searches them for you. |
+| 💬 **LLMs, your way** | Fine-tune open LLMs with **LoRA / QLoRA**, deploy them, and call them, along with OpenAI, Azure OpenAI, Claude, vLLM or Ollama, through **one OpenAI-compatible gateway** with PII redaction, guardrails, fallback, rate limits and cost tracking. |
+| ✅ **Ready before you deploy** | A **preflight** checks the target first: tooling, artifact integrity, library versions vs. training, disk, GPU, and a dry-run load + smoke test with memory measurement. Isolated per-model environments pin the training versions. |
 
 ## 🚀 Quickstart (60 seconds)
 
@@ -96,6 +101,14 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 
 <table>
   <tr>
+    <td width="50%"><img src="docs/assets/model-builder.png" alt="Model Builder"/><br/><sub><b>Model Builder (v0.4):</b> choose a goal, and the advisor ranks algorithms for your data with reasons. Pick several to train competing candidates.</sub></td>
+    <td width="50%"><img src="docs/assets/llm-studio.png" alt="LLM Studio"/><br/><sub><b>LLM Studio (v0.4):</b> one OpenAI-compatible endpoint for hosted, self-hosted and fine-tuned LLMs, with guardrails, fallback and cost tracking.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/readiness.png" alt="Readiness preflight"/><br/><sub><b>Readiness preflight (v0.4):</b> platform, model, environment and network checks plus a dry-run load and smoke test before anything goes live.</sub></td>
+    <td><img src="docs/assets/run.png" alt="Training run"/><br/><sub><b>Training runs:</b> live logs, streamed curves and a full reproducibility record.</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/assets/deployment.png" alt="Deployment live metrics"/><br/><sub><b>Deployment dashboard:</b> throughput, p50/p95/p99, errors, CPU/memory, replica health.</sub></td>
     <td width="50%"><img src="docs/assets/deployment-drift.png" alt="Drift and online quality"/><br/><sub><b>Drift & quality:</b> PSI per feature against the training profile; online metrics from real feedback labels.</sub></td>
   </tr>
@@ -116,7 +129,7 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
     <td><img src="docs/assets/deployment-drift.png" alt="Drift"/><br/><sub><b>Monitoring:</b> per-feature PSI drift against the training profile; online metrics only from real labels.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/assets/run.png" alt="Training run"/><br/><sub><b>Training runs:</b> live logs, streamed curves and a full reproducibility record.</sub></td>
+    <td><img src="docs/assets/automation.png" alt="Automation"/><br/><sub><b>Schedules & triggers:</b> nightly pipelines, scheduled ingestion and gated retraining.</sub></td>
     <td><img src="docs/assets/login.png" alt="Sign in"/><br/><sub><b>Dark & light themes</b> and an observatory-inspired console that works offline/air-gapped (fonts bundled, no CDNs).</sub></td>
   </tr>
 </table>
@@ -127,11 +140,13 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 |---|---|
 | **Data** | Upload CSV/TSV/JSON/JSONL/Parquet/Avro/ORC/Excel/text · **import from Hugging Face & Kaggle** · 5 built-in example datasets · SQL (any SQLAlchemy DB, incremental), S3/MinIO, HTTP connectors · immutable Parquet snapshots · profiling & preview · 15-rule validation gate · lineage |
 | **Pipelines** | DAG preprocessing/feature engineering as code: 20 reusable ops (impute, encode, scale, split, join…), versioned, executed on agents, step-level status & logs |
-| **Training** | scikit-learn templates (LR, RF, HistGB, ExtraTrees, MLP, Ridge, kNN), XGBoost/LightGBM adapters, PyTorch→TorchScript, or **your own `train.py`** · isolated workers · live logs & curves · cancel/retry/retrain |
+| **Model building** | **Model Builder** wizard · learning types (supervised / unsupervised / generative) · **algorithm advisor** (problem inference, ranked algorithms with reasons, imbalance & contamination handling) · typed, range-checked parameters · **auto-tuning** (cross-validated random/grid search, auto-k for clustering) · multi-candidate runs |
+| **Training** | Classification & regression (LR, RF, HistGB, ExtraTrees, MLP, Ridge, kNN, XGBoost, LightGBM, PyTorch) · **clustering** (k-means, GMM, BIRCH) · **anomaly detection** (Isolation Forest, LOF, One-class SVM) · **PCA** · **LLM fine-tuning (LoRA / QLoRA / full)** · or **your own `train.py`** · isolated workers · live logs & curves · cancel/retry/retrain |
+| **LLMs** | **OpenAI-compatible gateway** (`/llm/v1`) for OpenAI, Azure OpenAI, Anthropic (official SDK, refusal fallback), vLLM/Ollama/TGI and fine-tuned deployments · PII redaction, blocked terms, enforced system prompts · per-key rate limits · fallback routes · token, cost & latency analytics · playground · copy-paste snippets |
 | **Experiments** | Side-by-side comparison with data digest, code digest, params, seed and library versions |
 | **Registry** | Families + immutable versions · stages (candidate → validated → staging → production → archived/deprecated) · aliases (`champion`) · signatures · lineage · package download |
-| **Evaluation** | Task-aware metrics with definitions & averaging (classification, regression) · confusion matrix · per-class · **quality gates**, absolute or relative to production, fail-closed |
-| **Deployment** | Process / Docker / Kubernetes adapters · REST + batch · contract-validated I/O · replicas, resources, timeouts · manual + request-driven autoscaling · safe rolling, canary, rollback · manifest export |
+| **Evaluation** | Task-aware metrics with definitions: classification, regression, clustering (silhouette, DB, CH, ARI/NMI), anomaly (precision/recall/ROC-AUC vs. labels), PCA, LLM (perplexity, exact match, token F1, sample answers) · **quality gates**, absolute or relative to production, fail-closed |
+| **Deployment** | **Readiness preflight** (verdict ready / warnings / blocked, optional enforcement) · **isolated per-model environments** · Process / Docker / Kubernetes adapters · REST + batch · OpenAI-compatible chat for LLMs · contract-validated I/O · replicas, resources, timeouts · autoscaling · safe rolling, canary, rollback · manifest export |
 | **Monitoring** | Live service + resource metrics · PSI feature & prediction drift · online quality from delayed labels · Prometheus `/metrics` · Grafana dashboard · reports (JSON/CSV) |
 | **Testing** | Shadow deployments with sampling, masking and exclusion · scenario suites with assertions/tolerances · **deterministic replay of production traffic** · synthetic & fuzz traffic · promote shadow → primary |
 | **Automation** | Cron & alert-triggered schedules for pipelines, ingestion, scenario suites and **controlled retraining** (latest data → gates → gated canary) · canary analysis with auto-promote/abort · auto-rollback policies |
@@ -208,7 +223,8 @@ hash-chained audit with secret redaction. Report vulnerabilities via [SECURITY.m
 - [x] **Phase 2 (partial):** Kubernetes adapter, XGBoost/LightGBM/PyTorch, batch inference, Prometheus, drift, delayed-label quality, autoscaling, canary, webhooks/Slack/Teams, reports
 - [x] **Phase 3:** shadow deployments, scenario suites, synthetic/fuzz traffic, request replay, champion/challenger promotion, scheduled pipelines, retraining triggers, automated rollback policies *(v0.2)*
 - [x] Model cards, printable/PDF reports, backups, schema upgrades, API key expiry *(v0.2)*
-- [ ] Hugging Face & LoRA/QLoRA fine-tuning · TensorFlow adapter · gRPC & event-driven inference
+- [x] Model Builder & algorithm advisor, unsupervised learning, auto-tuning, LLM LoRA/QLoRA fine-tuning, OpenAI-compatible LLM gateway, deployment preflight & isolated environments *(v0.4)*
+- [ ] Token-level LLM streaming & tool calling through the gateway · vLLM serving adapter · TensorFlow adapter · gRPC & event-driven inference
 - [ ] OpenTelemetry tracing · fairness / segment metrics in evaluations
 - [ ] Temporal/Argo orchestration adapter
 - [ ] **Phase 4:** SSO (OIDC/SAML), RBAC & approval workflows (the data model is ready), multi-tenancy
