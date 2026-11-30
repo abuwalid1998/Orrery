@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from .. import audit
 from ..data.transforms import validate_definition
 from ..ml.metrics import apply_gates
-from ..ml.templates import TEMPLATES
+from ..ml.templates import TEMPLATES, coerce_params, learning_of
 from ..models import (
     Dataset,
     EvaluationRun,
@@ -61,6 +61,48 @@ def default_environment(db: Session):
 # ------------------------------------------------------------------------------- training
 
 
+def framework_available(db: Session, env_id: str, tpl) -> bool:
+    """A template is usable when its library is importable where the job will run.
+
+    Remote agents report the frameworks they can import in their capabilities; the built-in local
+    environment runs inside this process' Python, so a local import check is authoritative there.
+    """
+    if not tpl.requires:
+        return True
+    from ..models import Agent, Environment
+
+    env = db.get(Environment, env_id)
+    agents = db.execute(select(Agent).where(Agent.environment_id == env_id)).scalars().all() if env else []
+    reported = [a.capabilities.get("frameworks") for a in agents if isinstance((a.capabilities or {}).get("frameworks"), dict)]
+    if reported:
+        return any(r.get(tpl.requires) for r in reported)
+    return tpl.available
+
+
+def normalize_tuning(tuning: dict[str, Any] | None, learning: str) -> dict[str, Any]:
+    t = dict(tuning or {})
+    if not t.get("enabled"):
+        return {"enabled": False}
+    if learning == "generative":
+        raise LifecycleError("automatic tuning is not available for LLM fine-tuning; compare runs with different "
+                             "learning rates instead")
+    method = t.get("method", "random")
+    if method not in ("random", "grid"):
+        raise LifecycleError("tuning.method must be 'random' or 'grid'")
+    trials = int(t.get("trials", 20))
+    cv = int(t.get("cv", 3))
+    if not 1 <= trials <= 500:
+        raise LifecycleError("tuning.trials must be between 1 and 500")
+    if not 2 <= cv <= 10:
+        raise LifecycleError("tuning.cv must be between 2 and 10")
+    out = {"enabled": True, "method": method, "trials": trials, "cv": cv}
+    if t.get("metric"):
+        out["metric"] = str(t["metric"])
+    if isinstance(t.get("space"), dict):
+        out["space"] = t["space"]
+    return out
+
+
 def get_or_create_experiment(db: Session, project_id: str, name: str) -> Experiment:
     exp = db.execute(select(Experiment).where(Experiment.project_id == project_id, Experiment.name == name)).scalar_one_or_none()
     if exp is None:
@@ -76,29 +118,41 @@ def start_training(db: Session, actor: audit.Actor, *, project_id: str, dataset:
                    environment_id: str | None = None, resources: dict[str, Any] | None = None,
                    register_as: str | None = None, code: bytes | None = None, allow_warnings: bool = False,
                    override_reason: str | None = None, idempotency_key: str | None = None,
-                   parent_run_id: str | None = None) -> TrainingRun:
+                   parent_run_id: str | None = None, tuning: dict[str, Any] | None = None) -> TrainingRun:
     if template not in TEMPLATES:
         raise LifecycleError(f"unknown template '{template}'; available: {sorted(TEMPLATES)}")
     tpl = TEMPLATES[template]
-    if not tpl.available:
-        raise LifecycleError(f"template '{template}' needs the optional '{tpl.framework}' extra on the agent")
     if task_type not in tpl.task_types:
         raise LifecycleError(f"template '{template}' supports {tpl.task_types}, not '{task_type}'")
     if template == "custom" and not code:
         raise LifecycleError("the custom template requires a train.py upload")
-    target = target or dataset.target_column
-    if not target:
-        raise LifecycleError("a target column is required")
-    if target not in [c["name"] for c in dataset.schema_.get("columns", [])]:
-        raise LifecycleError(f"target column '{target}' is not in dataset {dataset.name}")
-    override = require_valid(db, dataset, actor, operation="training", allow_warnings=allow_warnings, reason=override_reason)
     env_id = environment_id or default_environment(db).id
+    if not framework_available(db, env_id, tpl):
+        raise LifecycleError(f"template '{template}' needs the '{tpl.requires}' library on the execution environment "
+                             f"(pip install 'orrery[{'llm' if tpl.framework == 'transformers' else tpl.framework}]')")
+    try:
+        params = coerce_params(tpl, params or {})
+    except ValueError as e:
+        raise LifecycleError(str(e)) from e
+    learning = learning_of(task_type)
+    columns = [c["name"] for c in dataset.schema_.get("columns", [])]
+    if learning == "supervised":
+        target = target or dataset.target_column
+        if not target:
+            raise LifecycleError(f"{task_type} is supervised learning: choose the target (label) column to predict")
+    elif target == "":
+        target = None
+    if target and target not in columns:
+        raise LifecycleError(f"target column '{target}' is not in dataset {dataset.name}")
+    tuning = normalize_tuning(tuning, learning)
+    override = require_valid(db, dataset, actor, operation="training", allow_warnings=allow_warnings, reason=override_reason)
     exp = get_or_create_experiment(db, project_id, experiment)
     run = TrainingRun(project_id=project_id, experiment_id=exp.id, name=name, task_type=task_type, template=template,
                       params=params, dataset_id=dataset.id, dataset_digest=dataset.digest, target_column=target, seed=seed,
                       resources=resources or {}, environment_id=env_id, register_as=register_as,
                       validation_override=override, created_by=actor.id, parent_run_id=parent_run_id,
-                      config={"test_size": test_size, "exclude_columns": exclude_columns or []})
+                      config={"test_size": test_size, "exclude_columns": exclude_columns or [], "learning": learning,
+                              "tuning": tuning})
     db.add(run)
     db.flush()
     code_uri = None
@@ -116,7 +170,8 @@ def start_training(db: Session, actor: audit.Actor, *, project_id: str, dataset:
         "run_id": run.id, "dataset_uri": dataset.artifact_uri, "dataset_digest": dataset.digest, "code_uri": code_uri,
         "resources": resources or {},
         "spec": {"template": template, "task_type": task_type, "target": target, "params": params, "seed": seed,
-                 "test_size": test_size, "exclude_columns": exclude_columns or [], "dataset_digest": dataset.digest},
+                 "test_size": test_size, "exclude_columns": exclude_columns or [], "dataset_digest": dataset.digest,
+                 "tuning": tuning},
     }
     job = jobs.enqueue(db, "train", env_id, payload, project_id=project_id, idempotency_key=idempotency_key,
                        timeout_s=int((resources or {}).get("timeout_s", 3600)), created_by=actor.id)

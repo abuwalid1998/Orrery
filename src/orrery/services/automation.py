@@ -141,7 +141,7 @@ def execute(db: Session, sch: Schedule, reason: str, actor: audit.Actor | None =
                 environment_id=p.get("environment_id", base.environment_id), resources=base.resources,
                 register_as=p.get("register_as") or base.register_as, code=code,
                 allow_warnings=bool(p.get("allow_warnings")), override_reason=f"schedule {sch.name}",
-                parent_run_id=base.id)
+                parent_run_id=base.id, tuning=(base.config or {}).get("tuning"))
             if p.get("gates"):
                 new.config = {**(new.config or {}), "post": {
                     "schedule_id": sch.id, "gates": p["gates"], "eval_dataset_id": p.get("eval_dataset_id"),

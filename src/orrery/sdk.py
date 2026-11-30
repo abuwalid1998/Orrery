@@ -145,6 +145,12 @@ class Client:
         return self._json("POST", "/api/v1/training-runs",
                           json={"project_id": project_id, "dataset_id": dataset_id, "template": template, **kw})
 
+    def recommend(self, dataset_id: str, target: str | None = None, task_type: str | None = None,
+                  environment_id: str | None = None) -> dict[str, Any]:
+        """Ask the algorithm advisor what to train on a dataset."""
+        return self._json("POST", "/api/v1/training/recommend", json={
+            "dataset_id": dataset_id, "target": target, "task_type": task_type, "environment_id": environment_id})
+
     def run(self, run_id: str) -> dict[str, Any]:
         return self._json("GET", f"/api/v1/training-runs/{run_id}")
 

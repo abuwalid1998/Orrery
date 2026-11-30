@@ -239,4 +239,25 @@ def detect_capabilities() -> dict[str, Any]:
         r = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
                            capture_output=True, text=True)
         caps["gpus"] = [g.strip() for g in r.stdout.splitlines() if g.strip()]
+    caps["frameworks"] = detect_frameworks()
     return caps
+
+
+FRAMEWORK_PACKAGES = {
+    "sklearn": "scikit-learn", "xgboost": "xgboost", "lightgbm": "lightgbm", "torch": "torch",
+    "transformers": "transformers", "peft": "peft", "accelerate": "accelerate", "bitsandbytes": "bitsandbytes",
+    "onnxruntime": "onnxruntime", "vllm": "vllm",
+}
+
+
+def detect_frameworks() -> dict[str, str | None]:
+    """Installed ML libraries and their versions — read from package metadata, nothing is imported."""
+    from importlib import metadata
+
+    out: dict[str, str | None] = {}
+    for module, dist in FRAMEWORK_PACKAGES.items():
+        try:
+            out[module] = metadata.version(dist)
+        except metadata.PackageNotFoundError:
+            out[module] = None
+    return out

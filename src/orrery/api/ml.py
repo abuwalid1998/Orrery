@@ -41,6 +41,43 @@ def templates(actor=Depends(current_actor)):
     return catalog()
 
 
+@router.get("/training-tasks", tags=["training"])
+def training_tasks(actor=Depends(current_actor)):
+    """Learning types (supervised / unsupervised / generative) and the task types under each."""
+    from ..ml.templates import LEARNING_TYPES, TASKS
+
+    return {"learning_types": LEARNING_TYPES,
+            "tasks": [{"name": k, **v, "templates": [t["name"] for t in catalog() if k in t["task_types"]]}
+                      for k, v in TASKS.items()]}
+
+
+class RecommendIn(BaseModel):
+    dataset_id: str
+    target: str | None = None
+    task_type: str | None = None
+    environment_id: str | None = None
+
+
+@router.post("/training/recommend", tags=["training"])
+def recommend(body: RecommendIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    """Algorithm advisor: infer the learning problem and rank algorithms for this dataset, with reasons."""
+    from ..models import Environment
+    from ..services import advisor
+
+    ds = fetch(db, Dataset, body.dataset_id, "dataset")
+    project_for(db, actor, ds.project_id)
+    env = db.get(Environment, body.environment_id) if body.environment_id else lifecycle.default_environment(db)
+    caps = (env.capabilities or {}) if env else {}
+    target = body.target if body.target is not None else None
+    try:
+        return advisor.recommend(ds.profile or {}, target=target or None, task_type=body.task_type,
+                                 frameworks=caps.get("frameworks"), gpus=caps.get("gpus")) | {
+            "dataset": {"id": ds.id, "name": ds.name, "version": ds.version, "target_column": ds.target_column},
+            "environment": {"id": env.id, "name": env.name} if env else None}
+    except ValueError as e:
+        raise ApiError(400, "invalid_request", str(e)) from e
+
+
 class TrainingIn(BaseModel):
     project_id: str
     dataset_id: str
@@ -59,6 +96,8 @@ class TrainingIn(BaseModel):
     allow_warnings: bool = False
     override_reason: str | None = None
     idempotency_key: str | None = None
+    tuning: dict[str, Any] | None = Field(None, description="automatic hyper-parameter search: {enabled, method: "
+                                          "random|grid, trials, cv, metric, space}")
 
 
 def _start(db, actor, body: TrainingIn, code: bytes | None = None, parent: str | None = None):
@@ -71,7 +110,8 @@ def _start(db, actor, body: TrainingIn, code: bytes | None = None, parent: str |
         target=body.target, params=body.params, experiment=body.experiment, name=body.name, seed=body.seed,
         test_size=body.test_size, exclude_columns=body.exclude_columns, environment_id=body.environment_id,
         resources=body.resources, register_as=body.register_as, code=code, allow_warnings=body.allow_warnings,
-        override_reason=body.override_reason, idempotency_key=body.idempotency_key, parent_run_id=parent)
+        override_reason=body.override_reason, idempotency_key=body.idempotency_key, parent_run_id=parent,
+        tuning=body.tuning)
     return serialize(run) | {"status_url": f"/api/v1/training-runs/{run.id}"}
 
 
@@ -147,7 +187,8 @@ def retry_run(run_id: str, body: dict[str, Any] | None = None, actor=Depends(cur
                       test_size=r.config.get("test_size", 0.2), exclude_columns=r.config.get("exclude_columns", []),
                       environment_id=body.get("environment_id", r.environment_id), resources=r.resources,
                       register_as=body.get("register_as", r.register_as), allow_warnings=body.get("allow_warnings", False),
-                      override_reason=body.get("override_reason"))
+                      override_reason=body.get("override_reason"),
+                      tuning=body.get("tuning", (r.config or {}).get("tuning")))
     return _start(db, actor, spec, code, parent=r.id)
 
 

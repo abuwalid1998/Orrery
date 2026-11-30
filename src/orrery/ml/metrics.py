@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 DEFINITIONS = {
     "accuracy": "Fraction of predictions equal to the true label.",
@@ -125,3 +126,95 @@ def apply_gates(metrics: dict[str, float], gates: list[dict[str, Any]], baseline
         results.append({**g, "value": value, "threshold": threshold, "passed": passed,
                         "message": f"{name}={value:.4f} {op} {threshold:.4f}: {'PASS' if passed else 'FAIL'}"})
     return all(r["passed"] for r in results), results
+
+
+# ------------------------------------------------------------------------------------------ unsupervised
+
+UNSUPERVISED_DEFINITIONS = {
+    "silhouette": "Mean silhouette coefficient (-1..1): how much closer points are to their own cluster than to "
+                  "the next one. > 0.5 strong, 0.25–0.5 reasonable, < 0.25 weak structure.",
+    "davies_bouldin": "Average similarity of each cluster to its most similar cluster (lower is better, 0 is best).",
+    "calinski_harabasz": "Ratio of between- to within-cluster dispersion (higher is better).",
+    "n_clusters": "Number of clusters found.",
+    "largest_cluster_share": "Share of rows in the largest cluster (very high values suggest one dominant blob).",
+    "adjusted_rand": "Agreement between clusters and known labels, corrected for chance (1 = identical).",
+    "normalized_mutual_info": "Shared information between clusters and known labels (0..1).",
+    "anomaly_rate": "Share of rows flagged as anomalies.",
+    "precision": "Of the flagged rows, the share that are truly anomalous (requires known labels).",
+    "recall": "Of the truly anomalous rows, the share that were flagged (requires known labels).",
+    "f1": "Harmonic mean of anomaly precision and recall (requires known labels).",
+    "roc_auc": "Ranking quality of the anomaly score against known labels.",
+    "pr_auc": "Average precision of the anomaly score against known labels.",
+    "explained_variance": "Share of the (preprocessed) variance kept by the components.",
+    "reconstruction_error": "Mean squared error when projecting back from the components.",
+}
+
+
+def _dense(m):
+    return m.toarray() if hasattr(m, "toarray") else np.asarray(m)
+
+
+def _features(pipeline, x):
+    return _dense(pipeline[:-1].transform(x)) if hasattr(pipeline, "steps") and len(pipeline.steps) > 1 else _dense(x)
+
+
+def silhouette(pipeline, x, seed: int = 42, sample: int = 5000) -> float | None:
+    from sklearn.metrics import silhouette_score
+
+    labels = np.asarray(pipeline.predict(x))
+    k = len(set(labels))
+    if k < 2 or k >= len(labels):
+        return None
+    xt = _features(pipeline, x)
+    return float(silhouette_score(xt, labels, sample_size=min(sample, len(labels)), random_state=seed))
+
+
+def unsupervised_metrics(task: str, pipeline, x, y=None, *, seed: int = 42, anomaly_label=None) -> dict[str, Any]:
+    from sklearn import metrics as m
+
+    out: dict[str, Any] = {}
+    details: dict[str, Any] = {}
+    if task == "clustering":
+        labels = np.asarray(pipeline.predict(x))
+        sizes = pd.Series(labels).value_counts()
+        out["n_clusters"] = int(sizes.size)
+        out["largest_cluster_share"] = float(sizes.max() / len(labels))
+        details["cluster_sizes"] = {str(k): int(v) for k, v in sizes.sort_index().items()}
+        if 2 <= sizes.size < len(labels):
+            xt = _features(pipeline, x)
+            out["silhouette"] = silhouette(pipeline, x, seed)
+            out["davies_bouldin"] = float(m.davies_bouldin_score(xt, labels))
+            out["calinski_harabasz"] = float(m.calinski_harabasz_score(xt, labels))
+        if y is not None:
+            yt = np.asarray(y).astype(str)
+            out["adjusted_rand"] = float(m.adjusted_rand_score(yt, labels))
+            out["normalized_mutual_info"] = float(m.normalized_mutual_info_score(yt, labels))
+    elif task == "anomaly_detection":
+        flags = np.asarray(pipeline.predict(x)) == -1
+        score = -np.asarray(pipeline.decision_function(x), dtype=float)
+        out["anomaly_rate"] = float(flags.mean())
+        details["score_quantiles"] = {q: float(np.quantile(score, q / 100)) for q in (50, 90, 99)}
+        if y is not None:
+            ys = pd.Series(np.asarray(y)).astype(str)
+            pos = str(anomaly_label) if anomaly_label is not None else ys.value_counts().idxmin()
+            truth = (ys == pos).to_numpy()
+            details["anomaly_label"] = pos
+            out["precision"] = float(m.precision_score(truth, flags, zero_division=0))
+            out["recall"] = float(m.recall_score(truth, flags, zero_division=0))
+            out["f1"] = float(m.f1_score(truth, flags, zero_division=0))
+            if 0 < truth.sum() < len(truth):
+                out["roc_auc"] = float(m.roc_auc_score(truth, score))
+                out["pr_auc"] = float(m.average_precision_score(truth, score))
+    elif task == "dimensionality_reduction":
+        est = pipeline[-1] if hasattr(pipeline, "steps") else pipeline
+        xt = _features(pipeline, x)
+        z = est.transform(xt)
+        out["explained_variance"] = float(np.sum(getattr(est, "explained_variance_ratio_", [np.nan])))
+        if hasattr(est, "inverse_transform"):
+            out["reconstruction_error"] = float(np.mean((xt - est.inverse_transform(z)) ** 2))
+        details["components"] = int(z.shape[1])
+    else:
+        raise ValueError(f"no unsupervised metrics for task '{task}'")
+    out = {k: v for k, v in out.items() if v is not None}
+    return {"metrics": out, "details": details, "averaging": None,
+            "definitions": {k: UNSUPERVISED_DEFINITIONS[k] for k in out if k in UNSUPERVISED_DEFINITIONS}}

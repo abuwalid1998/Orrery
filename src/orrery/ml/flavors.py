@@ -62,6 +62,34 @@ class SklearnPredictor(Predictor):
         if self.classes is None and hasattr(self.model, "classes_"):
             self.classes = [c.item() if hasattr(c, "item") else c for c in self.model.classes_]
 
+    def predict(self, records):
+        """Supervised models use the shared path; unsupervised tasks return task-specific outputs."""
+        if self.task_type in ("classification", "regression"):
+            return super().predict(records)
+        df = self.frame(records)
+        if self.task_type == "clustering":
+            labels = np.asarray(self.model.predict(df))
+            proba = None
+            final = self.model[-1] if hasattr(self.model, "steps") else self.model
+            if hasattr(final, "predict_proba"):
+                proba = np.asarray(self.model.predict_proba(df))
+            out = []
+            for i, c in enumerate(labels):
+                row = {"cluster": int(c), "prediction": int(c)}
+                if proba is not None:
+                    row["probability"] = round(float(proba[i].max()), 6)
+                out.append(row)
+            return out
+        if self.task_type == "anomaly_detection":
+            flags = np.asarray(self.model.predict(df)) == -1
+            score = -np.asarray(self.model.decision_function(df), dtype=float)
+            return [{"prediction": "anomaly" if f else "normal", "is_anomaly": bool(f), "anomaly_score": round(float(s), 6)}
+                    for f, s in zip(flags, score, strict=True)]
+        if self.task_type == "dimensionality_reduction":
+            z = np.asarray(self.model.transform(df))
+            return [{"components": [round(float(v), 6) for v in row]} for row in z]
+        return super().predict(records)
+
     def predict_raw(self, df):
         pred = np.asarray(self.model.predict(df))
         proba = None
