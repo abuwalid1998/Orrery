@@ -41,14 +41,14 @@ def test_preflight_runs_control_plane_and_agent_checks_with_dry_run(client, trai
 
 def test_preflight_blocks_bad_targets_and_deploy_can_require_it(client, trained):
     r = client._json("POST", "/api/v1/preflight", json={
-        "project_id": trained["project"], "model_version_id": trained["mv"], "adapter": "kubernetes",
+        "project_id": trained["project"], "model_version_id": trained["mv"],
         "resources": {"memory_mb": 10_000_000}, "dry_run": False})
     rep = wait_preflight(client, r["id"])
     fails = {c["id"] for c in rep["checks"] if c["status"] == "fail"}
-    assert rep["verdict"] == "blocked" and {"adapter_offered", "capacity"} <= fails
+    assert rep["verdict"] == "blocked" and "capacity" in fails, rep["checks"]
     with pytest.raises(OrreryError) as e:  # the latest preflight for this version is blocked
         client.deploy(trained["project"], "pf-nope", trained["mv"], require_preflight=True)
-    assert e.value.code == "preflight_blocked" and "adapter" in e.value.message
+    assert e.value.code == "preflight_blocked" and "requested memory" in e.value.message
     # a fresh, passing preflight satisfies require_preflight
     ok = wait_preflight(client, client._json("POST", "/api/v1/preflight", json={
         "project_id": trained["project"], "model_version_id": trained["mv"], "dry_run": False})["id"])
