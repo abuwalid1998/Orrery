@@ -345,6 +345,7 @@ def coerce_params(template: Template, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def catalog() -> list[dict[str, Any]]:
+    importlib.invalidate_caches()  # notice libraries installed while the server runs
     return [{"name": t.name, "title": t.title, "framework": t.framework, "task_types": t.task_types,
              "learning": t.learning, "description": t.description, "params": t.params,
              "default_params": t.default_params, "when_to_use": t.when_to_use, "strengths": t.strengths,

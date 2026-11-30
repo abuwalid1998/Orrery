@@ -6,6 +6,7 @@ import { fmt, useApp, useFetch } from "../hooks";
 import { Badge, Button, Field, Modal } from "./ui";
 
 const STEPS = ["Data & goal", "Algorithm", "Parameters", "Run"];
+const EXTRA: Record<string, string> = { peft: "llm", transformers: "llm", torch: "torch", xgboost: "xgboost", lightgbm: "lightgbm" };
 const LEARNING_TONE: Record<string, string> = { supervised: "blue", unsupervised: "violet", generative: "brass" };
 
 type Param = { name: string; type: string; default: any; min?: number; max?: number; choices?: any[]; description?: string; nullable?: boolean; advanced?: boolean; log?: boolean };
@@ -139,6 +140,11 @@ export default function ModelBuilder({ onClose, onDone, initialTask = "" }: { on
       {step === 1 && (
         <div className="stack">
           <div className="small muted">Ranked for <b>{ds?.name}</b> ({taskInfo?.title?.toLowerCase()}). Select several to train them as competing candidates and compare them in the experiment.</div>
+          {recs.length > 0 && recs.every((r) => !r.available) && others.every((t) => !t.available) && (
+            <div className="card card-pad small" style={{ borderColor: "var(--amber)" }}>
+              <b>None of the algorithms for this goal can run yet.</b> They need extra libraries on the execution environment — see the
+              install command on each card, or pick another environment in the last step if a GPU/LLM machine is registered.
+            </div>)}
           {recs.map((r) => <AlgoCard key={r.template} t={tplBy[r.template]} rec={r} on={selected.includes(r.template)} onClick={() => choose(r.template)} />)}
           {others.length > 0 && <div className="tiny muted mt">Other algorithms</div>}
           {others.map((t) => <AlgoCard key={t.name} t={t} on={selected.includes(t.name)} onClick={() => choose(t.name)} />)}
@@ -232,6 +238,8 @@ function AlgoCard({ t, rec, on, onClick }: { t: any; rec?: any; on: boolean; onC
       </div>
       <div className="tiny muted">{t.description}</div>
       {rec?.reasons?.length > 0 && <div className="tiny" style={{ color: "var(--brass)" }}>{rec.reasons.join(" · ")}</div>}
+      {!available && <div className="small install-hint">Not installed where training runs. On that machine (the same Python that runs <span className="mono">orrery</span>) install{" "}
+        <span className="mono">pip install "orrery[{EXTRA[t.requires || t.framework] || t.framework}]"</span> — it is detected within a minute, no restart needed.</div>}
       {t.when_to_use && <div className="tiny"><b>When:</b> {t.when_to_use}</div>}
       {(t.strengths?.length > 0 || t.caveats?.length > 0) && <div className="tiny muted">{t.strengths?.map((s: string) => `+ ${s}`).join("  ")} {t.caveats?.map((s: string) => `− ${s}`).join("  ")}</div>}
     </button>);

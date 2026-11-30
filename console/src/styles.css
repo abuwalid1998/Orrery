@@ -298,7 +298,8 @@ table.table { width: 100%; border-collapse: collapse; }
   border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; transition: border-color .12s, background .12s; font: inherit; width: 100%; }
 .choice:hover:not(:disabled) { border-color: var(--border-strong); }
 .choice.on { border-color: var(--brass); background: color-mix(in srgb, var(--brass) 9%, var(--surface-2)); }
-.choice:disabled { opacity: .55; cursor: not-allowed; }
+.choice:disabled { cursor: not-allowed; }
+.choice:disabled > *:not(.install-hint) { opacity: .55; }
 .choice .row { width: 100%; }
 .choice .rank { font: 600 12px var(--font-mono); color: var(--brass); }
 .chip.click { cursor: pointer; user-select: none; }
@@ -322,3 +323,4 @@ mark { background: color-mix(in srgb, var(--brass) 35%, transparent); color: inh
 .cite { font-size: 11.5px; color: var(--muted); }
 .cite.on { color: var(--text-2); }
 .cite.on b { color: var(--brass); }
+.install-hint { color: var(--amber); background: color-mix(in srgb, var(--amber) 8%, transparent); border-radius: 6px; padding: 6px 8px; width: 100%; }

@@ -172,6 +172,13 @@ class Agent:
     def heartbeat_once(self) -> dict[str, Any]:
         import psutil
 
+        if time.time() - getattr(self, "_frameworks_checked", 0) > 30:
+            # pick up libraries installed while the agent runs (e.g. `pip install "orrery[llm]"`) without a restart
+            from .adapters import detect_frameworks
+
+            self.capabilities["frameworks"] = detect_frameworks()
+            self._frameworks_checked = time.time()
+
         payload = {
             "version": __version__,
             "hostname": socket.gethostname(),

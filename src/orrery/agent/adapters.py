@@ -254,8 +254,9 @@ FRAMEWORK_PACKAGES = {
 
 def detect_frameworks() -> dict[str, str | None]:
     """Installed ML libraries and their versions — read from package metadata, nothing is imported."""
-    from importlib import metadata
+    from importlib import invalidate_caches, metadata
 
+    invalidate_caches()  # see packages installed after this process started
     out: dict[str, str | None] = {}
     for module, dist in FRAMEWORK_PACKAGES.items():
         try:
