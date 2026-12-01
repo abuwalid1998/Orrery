@@ -24,6 +24,7 @@
   <a href="docs/MODEL_BUILDING.md">Build models</a> ·
   <a href="docs/LLM_GUIDE.md">LLMs</a> ·
   <a href="docs/RAG_GUIDE.md">RAG</a> ·
+  <a href="docs/ACCESS_CONTROL.md">SSO & roles</a> ·
   <a href="#-a-tour">Tour</a> ·
   <a href="#-architecture">Architecture</a> ·
   <a href="#-run-it-anywhere">Run anywhere</a> ·
@@ -52,6 +53,7 @@ each on its own orbit** of versions, deployments and feedback, and you can see a
 | 🧬 **Reproducible by construction** | Every run pins the data digest, code digest, params, seed, libraries and hardware. Every model is an immutable, digest-addressed package. |
 | 🚦 **Safe rollouts** | Health checks + smoke tests before switching. A failed rollout leaves the previous revision serving. Rollback, canary, shadow and blue/green included. |
 | 🔭 **Honest monitoring** | Latency/errors/resources, PSI drift per feature, prediction drift, and **online accuracy only from real labels**, never guessed. |
+| 🪪 **Enterprise access** | **Single sign-on** with Entra ID, Okta, ADFS or Keycloak (OpenID Connect + PKCE), groups mapped to **project roles** (viewer, approver, editor, owner), and **four-eyes approvals** for production promotions, gate overrides and protected environments. |
 | 🔐 **Accountable** | Argon2id, scoped API keys, encrypted secrets / Vault, and a **SHA-256 hash-chained audit trail** you can verify and export to your SIEM. |
 | 🤖 **Autopilot with guardrails** | Scheduled or alert-triggered retraining → quality gates → canary with automatic analysis → promote or abort. A regressing rollout rolls itself back. |
 | 🔌 **Plug-and-play for developers** | Every deployment ships a contract-generated OpenAPI spec plus cURL/Python/JS/TS/Java snippets, retry guidance and a playground. |
@@ -102,6 +104,10 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 ## 🔭 A tour
 
 <table>
+  <tr>
+    <td width="50%"><img src="docs/assets/approval.png" alt="Four-eyes approval"/><br/><sub><b>Four-eyes approvals (v0.6):</b> a gate override waits for a second person; the approver sees exactly what will run.</sub></td>
+    <td width="50%"><img src="docs/assets/members-roles.png" alt="Members and roles"/><br/><sub><b>Roles & policy (v0.6):</b> project roles, including ones granted by SSO groups, and the approval policy.</sub></td>
+  </tr>
   <tr>
     <td width="50%"><img src="docs/assets/rag-assistant.png" alt="RAG assistant"/><br/><sub><b>RAG assistant (v0.5):</b> answers from your documents with numbered citations, and says it doesn't know when they don't cover the question.</sub></td>
     <td width="50%"><img src="docs/assets/rag-validation.png" alt="Knowledge base validation"/><br/><sub><b>Knowledge base gate (v0.5):</b> every build is an immutable version checked for extraction, duplicates, PII, embedding health and self-retrieval.</sub></td>
@@ -163,6 +169,7 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 | **Automation** | Cron & alert-triggered schedules for pipelines, ingestion, scenario suites and **controlled retraining** (latest data → gates → gated canary) · canary analysis with auto-promote/abort · auto-rollback policies |
 | **Governance** | Generated **model cards** (HTML/PDF, Markdown, JSON) with auto-detected limitations · printable reports · expiring API keys |
 | **Operations** | Alert rules (dedup, cooldown, auto-resolve) · email / webhook / Slack / Teams · in-app inbox · hash-chained audit with SIEM export · API keys · encrypted secrets / Vault · `orrery backup` / `restore` · automatic schema upgrades |
+| **Access** | OpenID Connect single sign-on (Entra ID, Okta, ADFS, Keycloak, Ping, Google) with PKCE and JWKS-verified tokens · group → role mapping at every login · platform roles (admin, user) · project roles (viewer, approver, editor, owner) · API keys inherit their creator's rights · four-eyes approvals with policies per project · password login enabled / admins-only / disabled |
 
 ## 🏛️ Architecture
 
@@ -239,7 +246,8 @@ hash-chained audit with secret redaction. Report vulnerabilities via [SECURITY.m
 - [ ] Token-level LLM streaming & tool calling through the gateway · vLLM serving adapter · TensorFlow adapter · gRPC & event-driven inference
 - [ ] OpenTelemetry tracing · fairness / segment metrics in evaluations
 - [ ] Temporal/Argo orchestration adapter
-- [ ] **Phase 4:** SSO (OIDC/SAML), RBAC & approval workflows (the data model is ready), multi-tenancy
+- [x] **Phase 4 (core):** OpenID Connect SSO, platform & project roles, four-eyes approval workflows *(v0.6)*
+- [ ] SAML 2.0 · SCIM user provisioning · multi-tenancy
 
 ## 🗂️ Repository layout
 

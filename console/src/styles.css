@@ -324,3 +324,6 @@ mark { background: color-mix(in srgb, var(--brass) 35%, transparent); color: inh
 .cite.on { color: var(--text-2); }
 .cite.on b { color: var(--brass); }
 .install-hint { color: var(--amber); background: color-mix(in srgb, var(--amber) 8%, transparent); border-radius: 6px; padding: 6px 8px; width: 100%; }
+.divider-text { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.divider-text::before, .divider-text::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+a.btn { text-decoration: none; }

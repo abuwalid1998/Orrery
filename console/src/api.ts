@@ -22,6 +22,10 @@ async function request<T = any>(method: string, path: string, body?: any, isForm
     if (res.status === 401 && !path.includes("auth/login")) window.dispatchEvent(new Event("orrery:unauthenticated"));
     throw new ApiError(res.status, e.code, e.message, e.details);
   }
+  if (data && typeof data === "object" && (data as any).approval_required) {
+    // a sensitive action became an approval request (four-eyes policy)
+    window.dispatchEvent(new CustomEvent("orrery:approval", { detail: (data as any).message }));
+  }
   return data as T;
 }
 

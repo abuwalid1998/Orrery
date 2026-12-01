@@ -7,6 +7,7 @@ Status key: ✅ implemented & tested · 🟢 implemented · 🟡 partial · 🗺
 | ID | Requirement (abridged) | Status | Where |
 |---|---|---|---|
 | FR-AUTH-01..04 | Login/logout, Argon2id, session expiry & revocation, identity on audit | ✅ | `api/auth.py`, `security.py`, AT-15, `test_session_revocation` |
+| Phase 4 | SSO (OIDC), RBAC, approval workflows | ✅ | `services/sso.py`, `access.py`, `services/approvals.py`, `tests/test_access.py` (SAML, SCIM 🗺️) |
 | FR-WS-01..03 | Projects, contents, tags/description/status | 🟢 | `api/workspace.py` |
 | FR-DATA-01 | CSV/TSV/JSON/JSONL/Parquet/Avro*/ORC/Excel/text upload | ✅ | `data/connectors.py` (*Avro needs `fastavro`) |
 | FR-DATA-02 | Image/audio/video adapters | 🗺️ | connector registry seam |

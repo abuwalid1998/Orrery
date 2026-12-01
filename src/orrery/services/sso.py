@@ -84,15 +84,20 @@ def discovery(idp: IdentityProvider, force: bool = False) -> dict[str, Any]:
     return doc
 
 
-def redirect_uri(idp: IdentityProvider) -> str:
-    return f"{get_settings().public_url.rstrip('/')}/api/v1/auth/sso/{idp.name}/callback"
+def redirect_uri(idp: IdentityProvider, base_url: str | None = None) -> str:
+    """Callback URL. ORRERY_PUBLIC_URL wins when set; otherwise the address the browser used (the IdP only accepts
+    redirect URIs registered with it, so a spoofed Host header cannot redirect the code anywhere else)."""
+    import os
+
+    base = get_settings().public_url if os.environ.get("ORRERY_PUBLIC_URL") or not base_url else base_url
+    return f"{base.rstrip('/')}/api/v1/auth/sso/{idp.name}/callback"
 
 
 def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def begin(db: Session, idp: IdentityProvider, redirect_to: str = "/") -> str:
+def begin(db: Session, idp: IdentityProvider, redirect_to: str = "/", base_url: str | None = None) -> str:
     """Create single-use login state and return the provider's authorization URL."""
     if not idp.enabled:
         raise SSOError("this identity provider is disabled")
@@ -101,8 +106,10 @@ def begin(db: Session, idp: IdentityProvider, redirect_to: str = "/") -> str:
     state, nonce, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(24), secrets.token_urlsafe(64)
     if not redirect_to.startswith("/") or redirect_to.startswith("//"):
         redirect_to = "/"  # never redirect off-site after login
-    db.add(SSOState(state=state, provider_id=idp.id, nonce=nonce, code_verifier=verifier, redirect_to=redirect_to[:300]))
-    params = {"response_type": "code", "client_id": idp.client_id, "redirect_uri": redirect_uri(idp),
+    callback = redirect_uri(idp, base_url)
+    db.add(SSOState(state=state, provider_id=idp.id, nonce=nonce, code_verifier=verifier, redirect_to=redirect_to[:300],
+                    redirect_uri=callback))
+    params = {"response_type": "code", "client_id": idp.client_id, "redirect_uri": callback,
               "scope": idp.scopes or "openid profile email", "state": state, "nonce": nonce,
               "code_challenge": _b64(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256",
               **((idp.claims or {}).get("authorize_params") or {})}
@@ -146,7 +153,7 @@ def complete(db: Session, idp: IdentityProvider, code: str, state: str) -> tuple
     if st is None or st.provider_id != idp.id:
         raise SSOError("unknown or already-used login state; start the sign-in again")
     created = st.created_at if st.created_at.tzinfo else st.created_at.replace(tzinfo=utcnow().tzinfo)
-    redirect_to, nonce, verifier = st.redirect_to, st.nonce, st.code_verifier
+    redirect_to, nonce, verifier, callback = st.redirect_to, st.nonce, st.code_verifier, st.redirect_uri or redirect_uri(idp)
     db.delete(st)
     if utcnow() - created > STATE_TTL:
         raise SSOError("the sign-in took too long; start again")
@@ -154,7 +161,7 @@ def complete(db: Session, idp: IdentityProvider, code: str, state: str) -> tuple
     from ..secrets_store import resolve_secret
 
     secret = resolve_secret(db, idp.secret_ref) if idp.secret_ref else None
-    form = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri(idp), "client_id": idp.client_id,
+    form = {"grant_type": "authorization_code", "code": code, "redirect_uri": callback, "client_id": idp.client_id,
             "code_verifier": verifier}
     if secret:
         form["client_secret"] = secret

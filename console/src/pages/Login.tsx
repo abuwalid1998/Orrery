@@ -1,5 +1,5 @@
-import { ArrowRight, Lock } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, KeyRound, Lock } from "lucide-react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { OrreryMark } from "../components/charts";
 import { Field } from "../components/ui";
@@ -26,10 +26,21 @@ function OrbitArt() {
 }
 
 export default function Login({ onLogin }: { onLogin: (u: any) => void }) {
-  const [username, setU] = useState("admin");
+  const [username, setU] = useState("");
   const [password, setP] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sso, setSso] = useState<{ providers: any[]; local_login: string } | null>(null);
+  const [showLocal, setShowLocal] = useState(false);
+  useEffect(() => {
+    fetch("/api/v1/auth/sso/providers", { credentials: "same-origin" }).then((r) => r.json()).then(setSso).catch(() => setSso({ providers: [], local_login: "enabled" }));
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("sso_error")) { setErr(q.get("sso_error")!); window.history.replaceState({}, "", "/"); }
+  }, []);
+  const providers = sso?.providers || [];
+  const mode = sso?.local_login || "enabled";
+  const passwordVisible = mode === "enabled" || (mode === "admins_only" && showLocal);
+  const next = encodeURIComponent(window.location.pathname === "/login" ? "/" : window.location.pathname + window.location.search);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -59,11 +70,20 @@ export default function Login({ onLogin }: { onLogin: (u: any) => void }) {
         <form className="card" onSubmit={submit}>
           <div className="card-pad stack" style={{ padding: 28 }}>
             <div><h2 style={{ fontSize: 22 }}>Sign in</h2><div className="muted small">to your Orrery control plane</div></div>
+            {providers.map((p) => (
+              <a key={p.name} className="btn primary" style={{ height: 42, justifyContent: "center" }} href={`${p.login_url}?redirect=${next}`}>
+                <KeyRound /> Continue with {p.display_name}</a>))}
+            {providers.length > 0 && passwordVisible && <div className="divider-text"><span>or with a password</span></div>}
+            {!passwordVisible && mode === "admins_only" && <button type="button" className="btn ghost sm" onClick={() => setShowLocal(true)}>Administrator sign-in</button>}
+            {!passwordVisible && mode === "disabled" && err && <div className="small" style={{ color: "var(--red)" }}>{err}</div>}
+            {passwordVisible && <>
             <Field label="Username"><input className="input" value={username} onChange={(e) => setU(e.target.value)} autoComplete="username" autoFocus /></Field>
             <Field label="Password"><input className="input" type="password" value={password} onChange={(e) => setP(e.target.value)} autoComplete="current-password" /></Field>
             {err && <div className="small" style={{ color: "var(--red)" }}>{err}</div>}
-            <button className="btn primary" style={{ height: 40, justifyContent: "center" }} disabled={busy}>{busy ? "Signing in…" : <>Enter the observatory <ArrowRight /></>}</button>
-            <div className="tiny muted">First run? The admin password is printed by <span className="chip">orrery up</span> and saved to <span className="chip">~/.orrery/admin-password.txt</span>.</div>
+            <button className={`btn ${providers.length ? "" : "primary"}`} style={{ height: 40, justifyContent: "center" }} disabled={busy}>{busy ? "Signing in…" : <>Enter the observatory <ArrowRight /></>}</button>
+            {providers.length === 0 && <div className="tiny muted">First run? The admin password is printed by <span className="chip">orrery up</span> and saved to <span className="chip">~/.orrery/admin-password.txt</span>.</div>}
+            </>}
+            {err && !passwordVisible && mode !== "disabled" && <div className="small" style={{ color: "var(--red)" }}>{err}</div>}
           </div>
         </form>
       </div>

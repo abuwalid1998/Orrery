@@ -55,8 +55,9 @@ curl -s http://localhost:8600/inference/v1/deployments/churn/predict \
 
 | Area | Endpoints |
 |---|---|
+| Access (SSO, approvals) | `GET /auth/sso/providers` · `GET /auth/sso/{name}/login` · `GET /auth/sso/{name}/callback` · `GET/POST /identity-providers` · `PATCH/DELETE /identity-providers/{id}` · `POST …/test` · `PATCH /users/{id}` · `GET /approvals` · `GET /approvals/{id}` · `POST /approvals/{id}/approve\|reject\|cancel` — see [ACCESS_CONTROL.md](ACCESS_CONTROL.md) |
 | Auth | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` · `POST /auth/password` · `GET/DELETE /auth/sessions` · `GET/POST /users` · `GET/POST/DELETE /api-keys` · `POST /api-keys/{id}/rotate` |
-| Projects & secrets | `GET/POST /projects` · `GET/PATCH /projects/{id}` · `POST /projects/{id}/members` · `GET/PUT/DELETE /secrets` |
+| Projects & secrets | `GET/POST /projects` · `GET/PATCH /projects/{id}` · `GET/POST /projects/{id}/members` · `PATCH/DELETE /projects/{id}/members/{user}` · `GET/PUT /projects/{id}/approval-policy` · `GET/PUT/DELETE /secrets` |
 | Data | `GET /connectors` · `GET/POST /data-sources` · `POST /data-sources/{id}/test` · `POST /datasets/ingest` · `POST /datasets/upload` · `GET /datasets` · `GET/PATCH /datasets/{id}` · `GET /datasets/{id}/preview` · `POST /datasets/{id}/validate` · `GET /datasets/{id}/validations` · `GET /validation-rules` |
 | Pipelines | `GET /pipeline-ops` · `GET/POST /pipelines` · `POST /pipeline-runs` · `GET /pipeline-runs[/{id}]` |
 | Training | `GET /training-tasks` · `GET /training-templates` · `POST /training/recommend` · `POST /training-runs` (`tuning`, nullable `target` for unsupervised) · `POST /training-runs/custom` · `GET /training-runs[/{id}]` · `GET /training-runs/{id}/logs` · `POST …/cancel` · `POST …/retry` · `GET /experiments` · `GET /experiments/{id}/runs` |

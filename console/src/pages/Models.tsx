@@ -38,7 +38,7 @@ export function ModelDetail() {
   const [deployOpen, setDeployOpen] = useState(false);
   if (!m || !versions) return null;
   const stage = async (s: string) => {
-    try { await api.post(`model-versions/${v.id}/stage`, { stage: s, reason: "console" }); reload(); toast(`v${v.version} → ${s}`); }
+    try { const r = await api.post(`model-versions/${v.id}/stage`, { stage: s, reason: "console" }); reload(); if (!r.approval_required) toast(`v${v.version} → ${s}`); }
     catch (e: any) { toast(e.message, "err"); }
   };
   return (
@@ -190,6 +190,7 @@ export function DeployModal({ mv, model, onClose }: { mv: any; model: any; onClo
         skip_quality_gates: f.skip, reason: f.reason || null,
         require_preflight: !!pf.report?.complete && !blocked,
       });
+      if (d.approval_required) { nav(`/approvals/${d.approval.id}`); return; }
       toast("Deployment started"); nav(`/deployments/${d.id}`);
     } catch (e: any) { toast(e.message, "err"); }
   };

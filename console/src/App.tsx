@@ -1,5 +1,5 @@
 import {
-  Activity, Bell, BookOpen, Bot, Boxes, Library, CalendarClock, Compass, GraduationCap, HelpCircle, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
+  Activity, Bell, BookOpen, Bot, Boxes, ClipboardCheck, Library, CalendarClock, Compass, GraduationCap, HelpCircle, Cpu, Database, FlaskConical, FolderKanban, GitBranch, LayoutDashboard, LogOut, Moon, Rocket,
   ScrollText, Settings, ShieldCheck, Siren, Sun, Telescope, Workflow,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -27,6 +27,7 @@ import Tour from "./components/Tour";
 import Alerts from "./pages/Alerts";
 import Audit from "./pages/Audit";
 import SettingsPage from "./pages/Settings";
+import { ApprovalDetail, Approvals } from "./pages/Approvals";
 
 const NAV: { section: string; items: [string, string, any][] }[] = [
   { section: "Observe", items: [["/start", "Get started", GraduationCap], ["/", "Overview", LayoutDashboard], ["/projects", "Projects", FolderKanban]] },
@@ -34,7 +35,7 @@ const NAV: { section: string; items: [string, string, any][] }[] = [
     ["/training", "Training Jobs", Cpu], ["/experiments", "Experiments", FlaskConical], ["/models", "Model Registry", Boxes], ["/llm", "LLM Studio", Bot], ["/knowledge", "Knowledge Bases", Library]] },
   { section: "Operate", items: [["/environments", "Environments", GitBranch], ["/deployments", "Deployments", Rocket],
     ["/monitoring", "Monitoring", Activity], ["/testing", "Shadow & Testing", Telescope], ["/automation", "Automation", CalendarClock]] },
-  { section: "Govern", items: [["/alerts", "Alerts & Notifications", Siren], ["/audit", "Audit Logs", ScrollText],
+  { section: "Govern", items: [["/approvals", "Approvals", ClipboardCheck], ["/alerts", "Alerts & Notifications", Siren], ["/audit", "Audit Logs", ScrollText],
     ["/settings", "Settings", Settings]] },
 ];
 
@@ -46,6 +47,13 @@ export default function App() {
   const [projectId, setProjectIdState] = useState<string>(() => localStorage.getItem("orrery.project") || "");
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem("orrery.theme") as any) || "dark");
+  const [me, setMe] = useState<any>(null);
+  useEffect(() => { if (user) api.get("auth/me").then(setMe).catch(() => setMe(null)); }, [user, projects]);
+  useEffect(() => {
+    const onApproval = (e: Event) => toast(String((e as CustomEvent).detail || "Sent for approval"));
+    window.addEventListener("orrery:approval", onApproval);
+    return () => window.removeEventListener("orrery:approval", onApproval);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -75,10 +83,16 @@ export default function App() {
   }, [reloadProjects]);
 
   const ctx = useMemo(() => ({
-    user, projects, project: projects.find((p) => p.id === projectId) || null,
+    user, me, projects, project: projects.find((p) => p.id === projectId) || null,
+    can: (perm: "read" | "write" | "approve" | "manage", pid?: string) => {
+      if (!me) return true;  // until loaded, let the API decide
+      if (me.role === "admin") return true;
+      const r = me.projects?.[pid || projectId];
+      return !!r && r.permissions.includes(perm);
+    },
     setProjectId: (id: string) => { setProjectIdState(id); localStorage.setItem("orrery.project", id); },
     reloadProjects, toast, theme, toggleTheme: () => setTheme((t) => (t === "dark" ? "light" : "dark")),
-  }), [user, projects, projectId, reloadProjects, toast, theme]);
+  }), [user, me, projects, projectId, reloadProjects, toast, theme]);
 
   if (user === undefined) return <div className="empty" style={{ marginTop: "20vh" }}><OrreryMark size={56} animated /></div>;
 
@@ -133,6 +147,8 @@ function Shell() {
             <Route path="/alerts" element={<Alerts />} />
             <Route path="/audit" element={<Audit />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/approvals" element={<Approvals />} />
+            <Route path="/approvals/:id" element={<ApprovalDetail />} />
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>
         </main>
@@ -143,6 +159,8 @@ function Shell() {
 
 function Sidebar() {
   const [ov] = useFetch<any>("overview", 15000);
+  const [pending] = useFetch<any[]>("approvals?status=pending", 15000);
+  const toDecide = (pending || []).filter((a) => a.can_decide).length;
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -158,6 +176,7 @@ function Sidebar() {
                 <Icon />{label}
                 {to === "/alerts" && ov?.counts?.open_alerts > 0 && <span className="spacer" />}
                 {to === "/alerts" && ov?.counts?.open_alerts > 0 && <Badge tone="red" pulse>{ov.counts.open_alerts}</Badge>}
+                {to === "/approvals" && toDecide > 0 && <><span className="spacer" /><Badge tone="amber" pulse>{toDecide}</Badge></>}
               </NavLink>
             ))}
           </div>
@@ -173,7 +192,7 @@ function Sidebar() {
 }
 
 function TopBar() {
-  const { projects, project, setProjectId, user, theme, toggleTheme, toast } = useApp();
+  const { projects, project, setProjectId, user, me, theme, toggleTheme, toast } = useApp();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
   const [notes, , reloadNotes] = useFetch<any[]>("notifications?limit=20", 10000);
@@ -208,7 +227,8 @@ function TopBar() {
           </div>
         )}
       </div>
-      <span className="chip">{user?.username}</span>
+      <span className="chip" title={me?.user?.auth_provider ? `signed in with ${me.user.auth_provider}` : "password sign-in"}>{user?.username}</span>
+      {me && <Badge tone={me.role === "admin" ? "brass" : "blue"} pulse={false}>{me.role === "admin" ? "admin" : (me.projects?.[project?.id]?.role || "no access")}</Badge>}
       <button className="btn ghost icon-btn" aria-label="Sign out"
         onClick={async () => { await api.post("auth/logout"); toast("Signed out"); window.location.href = "/"; }}><LogOut /></button>
     </header>

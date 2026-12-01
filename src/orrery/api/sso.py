@@ -35,12 +35,12 @@ def _login_error(message: str) -> RedirectResponse:
 
 
 @router.get("/auth/sso/{name}/login")
-def sso_login(name: str, redirect: str = "/", db: Session = Depends(get_db, scope="function")):
+def sso_login(name: str, request: Request, redirect: str = "/", db: Session = Depends(get_db, scope="function")):
     idp = db.execute(select(IdentityProvider).where(IdentityProvider.name == name)).scalar_one_or_none()
     if idp is None or not idp.enabled:
         return _login_error(f"unknown sign-in provider '{name}'")
     try:
-        url = sso.begin(db, idp, redirect)
+        url = sso.begin(db, idp, redirect, str(request.base_url))
     except sso.SSOError as e:
         return _login_error(str(e))
     return RedirectResponse(url, status_code=302)

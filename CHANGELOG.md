@@ -2,6 +2,42 @@
 
 All notable changes to Orrery. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] — "Guardian" — 2026-12-01
+
+### Added
+- **Single sign-on with OpenID Connect**: Microsoft Entra ID (Azure AD), Okta, ADFS 2016+, Keycloak, Ping, Auth0
+  and Google. See [ACCESS_CONTROL.md](docs/ACCESS_CONTROL.md).
+  - **Flow**: authorization code with PKCE, plus state and nonce; ID tokens are verified against the provider's
+    signing keys (signature, issuer, audience, expiry); login state is single-use.
+  - **Accounts**: users are created at first sign-in, allowed e-mail domains can be set, and an SSO account never
+    takes over an existing local account.
+  - **Group mappings** to platform and project roles are applied at every sign-in; memberships granted by a group
+    are removed when the user leaves it.
+  - **Console**: "Continue with …" buttons on the sign-in page, and identity-provider settings with presets, group
+    mappings and a connection test.
+- **Roles**:
+  - Platform roles: admin and user.
+  - Project roles: viewer, approver, editor and owner, enforced on every project endpoint.
+  - API keys act with their creator's permissions.
+  - Users, identity providers, environments, agents and organisation-wide secrets, routes and channels are
+    administrator-only.
+  - A project keeps at least one owner, and the platform at least one administrator.
+- **Four-eyes approvals**: per-project policies cover production promotion, quality-gate overrides, knowledge-base
+  overrides and protected environments.
+  - The action becomes a request, and a different approver approves or rejects it.
+  - Approved actions run on behalf of the requester.
+  - Every step is audited and notified, and requests expire.
+  - Console: an **Approvals** page with a pending count, and request details showing exactly what will run.
+- **Members API** with roles; `PATCH /users/{id}` changes role or status; `/auth/me` returns roles and permissions
+  per project.
+- **Password sign-in policy**: `ORRERY_LOCAL_LOGIN=enabled | admins_only | disabled`.
+
+### Changed
+- On upgrade, the first account becomes the administrator. Project creators stay owners; other members become
+  editors.
+- `GET /users` returns only names to non-administrators.
+- New dependency: `pyjwt[crypto]`.
+
 ## [0.5.0] — "Library" — 2026-11-30
 
 ### Added

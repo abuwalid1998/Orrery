@@ -3,6 +3,8 @@ import { api } from "./api";
 
 export type Ctx = {
   user: any;
+  me: any;
+  can: (perm: "read" | "write" | "approve" | "manage", projectId?: string) => boolean;
   projects: any[];
   project: any | null;
   setProjectId: (id: string) => void;

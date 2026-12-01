@@ -1,28 +1,28 @@
-import { KeyRound, Plus, UserPlus } from "lucide-react";
+import { KeyRound, Plus } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
+import { MembersAndPolicy, SingleSignOn, UsersAdmin } from "../components/AccessSettings";
 import { Badge, Button, Card, CodeBlock, Empty, Field, Modal, PageHead, Tabs } from "../components/ui";
 import { fmt, useApp, useFetch } from "../hooks";
 
 export default function SettingsPage() {
   const { project, toast } = useApp();
-  const [tab, setTab] = useState("API keys");
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get("tab") || "Members & roles");
   const [keys, , reloadK] = useFetch<any[]>("api-keys");
   const [sessions, , reloadS] = useFetch<any[]>("auth/sessions");
-  const [users, , reloadU] = useFetch<any[]>("users");
   const [secrets, , reloadSec] = useFetch<any[]>(project ? `secrets?project_id=${project.id}` : null);
   const [newKey, setNewKey] = useState<any>(null);
   const [keyForm, setKeyForm] = useState({ name: "", scopes: "inference", projectOnly: true, expires: "90" });
   const [keyOpen, setKeyOpen] = useState(false);
-  const [userOpen, setUserOpen] = useState(false);
-  const [u, setU] = useState({ username: "", password: "", display_name: "" });
   const [secOpen, setSecOpen] = useState(false);
   const [sec, setSec] = useState({ name: "", value: "" });
   const [pw, setPw] = useState({ current_password: "", new_password: "" });
   return (
     <>
-      <PageHead title="Settings" sub="Credentials for people and workloads are separate: humans sign in with sessions, applications use scoped, rotatable API keys." />
-      <Tabs tabs={["API keys", "Secrets", "Users", "Sessions", "Password"]} active={tab} onChange={setTab} />
+      <PageHead title="Settings" sub="People sign in with single sign-on or passwords and act through their roles; applications use scoped, rotatable API keys." />
+      <Tabs tabs={["Members & roles", "API keys", "Secrets", "Users", "Single sign-on", "Sessions", "Password"]} active={tab} onChange={setTab} />
+      {tab === "Members & roles" && <MembersAndPolicy />}
+      {tab === "Single sign-on" && <SingleSignOn />}
       {tab === "API keys" && (
         <Card pad={false} title="API keys" actions={<Button kind="primary" icon={<Plus />} onClick={() => setKeyOpen(true)}>Create key</Button>}>
           {!keys?.length ? <Empty title="No API keys" icon={<KeyRound />}>Create a key with the <span className="chip">inference</span> scope for applications.</Empty> :
@@ -39,10 +39,7 @@ export default function SettingsPage() {
             <tr key={s.name}><td className="mono">{s.ref}</td><td className="tiny muted">updated {fmt.ago(s.updated_at)}</td>
               <td className="right"><Button size="sm" kind="danger" onClick={async () => { await api.del(`secrets/${s.name}?project_id=${project.id}`); reloadSec(); }}>Delete</Button></td></tr>))}</tbody></table>}
         </Card>)}
-      {tab === "Users" && (
-        <Card pad={false} title="Users" sub="single role (ML engineer) in this release; the model is RBAC-ready" actions={<Button kind="primary" icon={<UserPlus />} onClick={() => setUserOpen(true)}>Add user</Button>}>
-          <table className="table"><tbody>{(users || []).map((x) => <tr key={x.id}><td><b>{x.username}</b><div className="tiny muted">{x.display_name}</div></td><td><Badge>{x.status}</Badge></td><td className="tiny muted">joined {fmt.ago(x.created_at)}</td></tr>)}</tbody></table>
-        </Card>)}
+      {tab === "Users" && <UsersAdmin />}
       {tab === "Sessions" && (
         <Card pad={false} title="Your sessions">
           <table className="table"><tbody>{(sessions || []).map((s) => (
@@ -69,12 +66,6 @@ export default function SettingsPage() {
         </Modal>)}
       {newKey && <Modal title="Your new API key" onClose={() => setNewKey(null)} footer={<Button kind="primary" onClick={() => setNewKey(null)}>I stored it safely</Button>}>
         <div className="small" style={{ color: "var(--amber)" }}>{newKey.note}</div><CodeBlock code={newKey.key} /></Modal>}
-      {userOpen && (
-        <Modal title="Add user" onClose={() => setUserOpen(false)} footer={<><Button onClick={() => setUserOpen(false)}>Cancel</Button><Button kind="primary" onClick={async () => { try { await api.post("users", u); setUserOpen(false); reloadU(); toast("User created"); } catch (e: any) { toast(e.message, "err"); } }}>Create</Button></>}>
-          <Field label="Username"><input className="input" value={u.username} onChange={(e) => setU({ ...u, username: e.target.value })} /></Field>
-          <Field label="Display name"><input className="input" value={u.display_name} onChange={(e) => setU({ ...u, display_name: e.target.value })} /></Field>
-          <Field label="Initial password"><input className="input" type="password" value={u.password} onChange={(e) => setU({ ...u, password: e.target.value })} /></Field>
-        </Modal>)}
       {secOpen && (
         <Modal title="Add secret" onClose={() => setSecOpen(false)} footer={<><Button onClick={() => setSecOpen(false)}>Cancel</Button><Button kind="primary" onClick={async () => { try { const r = await api.put("secrets", { ...sec, project_id: project.id }); toast(`Stored as ${r.ref}`); setSecOpen(false); reloadSec(); } catch (e: any) { toast(e.message, "err"); } }}>Store</Button></>}>
           <Field label="Name"><input className="input" value={sec.name} onChange={(e) => setSec({ ...sec, name: e.target.value })} placeholder="warehouse-password" /></Field>

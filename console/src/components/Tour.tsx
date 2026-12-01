@@ -22,6 +22,7 @@ export const TOUR: TourStep[] = [
   { target: '[data-tour="nav/monitoring"]', title: "Monitoring & Reports", body: "Latency, errors and resources; per-feature drift against the training data; online accuracy from real labels; printable reports." },
   { target: '[data-tour="nav/testing"]', title: "Shadow & Testing", body: "Shadow a challenger on real traffic with zero user impact, replay production requests, run scenario suites and synthetic or fuzz traffic." },
   { target: '[data-tour="nav/automation"]', title: "Automation", body: "Schedules and triggers: nightly pipelines, scheduled ingestion, regression suites on alerts, and gated retraining with canary analysis." },
+  { target: '[data-tour="nav/approvals"]', title: "Approvals", body: "Four-eyes control: when a project's policy asks for it, production promotions, quality-gate overrides and changes to protected environments wait here for a second person — never the requester." },
   { target: '[data-tour="nav/alerts"]', title: "Alerts & Notifications", body: "Threshold rules on latency, errors, drift and availability — delivered in-app, by email, webhook, Slack or Teams." },
   { target: '[data-tour="nav/audit"]', title: "Audit Logs", body: "Every significant action, hash-chained so tampering is detectable. Verify the chain and export it to your SIEM." },
   { target: '[data-tour="help"]', title: "Help is always here", body: "Reopen this tour, the getting-started guide, or the API reference from this menu." },

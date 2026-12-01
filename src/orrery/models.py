@@ -820,6 +820,7 @@ class SSOState(Base):
     nonce: Mapped[str] = mapped_column(String(80))
     code_verifier: Mapped[str] = mapped_column(String(128))
     redirect_to: Mapped[str] = mapped_column(String(300), default="/")
+    redirect_uri: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = _ts()
 
 
