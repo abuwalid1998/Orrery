@@ -25,7 +25,7 @@ from typing import Any
 
 import httpx
 import jsonschema
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import Counter, Histogram
 from sqlalchemy import select
@@ -361,7 +361,7 @@ def deployment_openapi(name: str, db: Session = Depends(get_db, scope="function"
 
 
 @router.post("/deployments/{name}/feedback")
-async def feedback(name: str, request: Request, db: Session = Depends(get_db, scope="function")):
+def feedback(name: str, request: Request, body: Any = Body(...), db: Session = Depends(get_db, scope="function")):
     """Ground truth for earlier predictions: {"request_id": "...", "label": ...} or a list of them."""
     dep = _deployment(db, name)
     if dep is None:
@@ -369,7 +369,6 @@ async def feedback(name: str, request: Request, db: Session = Depends(get_db, sc
     denied = _authorize(request, db, dep)
     if denied:
         return denied
-    body = await request.json()
     items = body if isinstance(body, list) else [body]
     n = 0
     for it in items:
@@ -380,7 +379,7 @@ async def feedback(name: str, request: Request, db: Session = Depends(get_db, sc
 
 
 @router.post("/deployments/{name}/batch")
-async def batch(name: str, request: Request, file: UploadFile = File(...), output: str = "csv",
+def batch(name: str, request: Request, file: UploadFile = File(...), output: str = "csv",
                 db: Session = Depends(get_db, scope="function")):
     """Batch inference: upload CSV/JSONL/Parquet → download predictions (inputs + outputs)."""
     import pandas as pd
@@ -394,19 +393,16 @@ async def batch(name: str, request: Request, file: UploadFile = File(...), outpu
     if denied:
         return denied
     try:
-        df = read_file(io.BytesIO(await file.read()), detect_format(file.filename or "input.csv"))
+        df = read_file(io.BytesIO(file.file.read()), detect_format(file.filename or "input.csv"))
     except Exception as e:  # noqa: BLE001
         return error(400, "unreadable_input", str(e))
     chunk = int(dep.contract.get("max_batch_size", 1000))
     outputs: list[Any] = []
-    import anyio
-
     for start in range(0, len(df), chunk):
         part = df.iloc[start:start + chunk]
         records = [{k: (None if pd.isna(v) else v) for k, v in r.items()} for r in part.to_dict(orient="records")]
-        status, data = await anyio.to_thread.run_sync(
-            lambda recs=records, s=start: route_prediction(db, dep, {"inputs": recs, "request_id": f"batch-{uuid.uuid4().hex[:10]}-{s}"},
-                                                           actor_role="batch"))
+        status, data = route_prediction(db, dep, {"inputs": records, "request_id": f"batch-{uuid.uuid4().hex[:10]}-{start}"},
+                                        actor_role="batch")
         if status != 200:
             return JSONResponse(status_code=status, content=data | {"failed_at_row": start})
         outputs.extend(data["outputs"])

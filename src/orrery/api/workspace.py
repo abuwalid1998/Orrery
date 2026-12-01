@@ -384,7 +384,7 @@ def hub_import(body: HubImportIn, actor=Depends(current_actor), db: Session = De
 
 # ------------------------------------------------------------------------------ datasets
 @router.post("/datasets/upload", status_code=201, tags=["data"])
-async def upload(
+def upload(
     project_id: str = Form(...),
     name: str = Form(...),
     file: UploadFile = File(...),
@@ -398,7 +398,7 @@ async def upload(
 ):
     project_for(db, actor, project_id)
     db.commit()  # do not hold the database while the upload is parsed and profiled
-    content = await file.read()
+    content = file.file.read()
     ds = data_svc.ingest_upload(db, project_id=project_id, name=name, filename=file.filename or "upload",
                                 content=content, actor=actor, fmt=format or None,
                                 options=json.loads(options) if options else None,

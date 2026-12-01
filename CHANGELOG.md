@@ -38,6 +38,13 @@ All notable changes to Orrery. Versions follow [Semantic Versioning](https://sem
 - `GET /users` returns only names to non-administrators.
 - New dependency: `pyjwt[crypto]`.
 
+### Fixed
+- **Intermittent "database is locked" (30-second stalls).** Upload endpoints (datasets, model packages, agent
+  artifacts, knowledge documents, custom training code) and the gateway's feedback/batch endpoints did blocking
+  SQLite work on the server's event loop. While one of them waited for the lock, a transaction that needed the event
+  loop to commit could never finish. These endpoints now run in worker threads, and a test forbids async endpoints
+  that use a database session. The cause was found with the slow-transaction logging added in 0.5.
+
 ## [0.5.0] — "Library" — 2026-11-30
 
 ### Added

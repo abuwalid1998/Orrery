@@ -241,3 +241,31 @@ def test_relative_gate_without_baseline_fails_closed_with_clear_reason():
     ok, res = apply_gates({"f1": 0.9}, [{"metric": "f1", "op": ">=", "relative_to": "baseline", "tolerance": 0.01}],
                           baseline={"f1": 0.95})
     assert not ok and res[0]["threshold"] == pytest.approx(0.94)
+
+
+def test_no_async_endpoint_uses_the_database_on_the_event_loop():
+    """Blocking SQLite work on the event loop deadlocks with transactions whose commit needs the loop
+    (seen as 30 s 'database is locked'); endpoints that use a DB session must be sync (threadpool)."""
+    import inspect
+
+    from fastapi.routing import APIRoute
+
+    from orrery.app import create_app
+    from orrery.db import get_db
+
+    def uses_db(dependant) -> bool:
+        return any(d.call is get_db or uses_db(d) for d in dependant.dependencies)
+
+    def routes(rs):
+        for r in rs:
+            if isinstance(r, APIRoute):
+                yield r
+            inner = getattr(r, "original_router", None) or getattr(r, "router", None)
+            if inner is not None and hasattr(inner, "routes"):
+                yield from routes(inner.routes)
+
+    app = create_app("all", start_agent=False)
+    found = list(routes(app.routes))
+    assert len(found) > 100  # the walk reached the included routers
+    offenders = [r.path for r in found if inspect.iscoroutinefunction(r.endpoint) and uses_db(r.dependant)]
+    assert not offenders, f"async endpoints with a DB session: {offenders}"

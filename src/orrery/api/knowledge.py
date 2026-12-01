@@ -160,13 +160,13 @@ def test_store(kb_id: str, actor=Depends(current_actor), db: Session = Depends(g
 
 
 @router.post("/knowledge-bases/{kb_id}/documents", status_code=201)
-async def upload_documents(kb_id: str, files: list[UploadFile] = File(...), actor=Depends(current_actor),
+def upload_documents(kb_id: str, files: list[UploadFile] = File(...), actor=Depends(current_actor),
                            db: Session = Depends(get_db, scope="function")):
     kb = _kb(db, actor, kb_id)
     added, rejected = [], []
     for f in files:
         try:
-            added.append(svc.add_document(db, actor, kb, f.filename or "document.txt", await f.read()))
+            added.append(svc.add_document(db, actor, kb, f.filename or "document.txt", f.file.read()))
         except svc.KnowledgeError as e:
             rejected.append({"name": f.filename, "error": str(e)})
     audit.record(db, actor, "knowledge_base.documents_added", "knowledge_base", kb.id, project_id=kb.project_id,

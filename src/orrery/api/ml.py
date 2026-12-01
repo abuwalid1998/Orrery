@@ -121,10 +121,10 @@ def start_run(body: TrainingIn, actor=Depends(current_actor), db: Session = Depe
 
 
 @router.post("/training-runs/custom", status_code=202, tags=["training"])
-async def start_custom_run(spec: str = Form(..., description="TrainingIn as JSON"), code: UploadFile = File(...),
+def start_custom_run(spec: str = Form(..., description="TrainingIn as JSON"), code: UploadFile = File(...),
                            actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     body = TrainingIn(**{**json.loads(spec), "template": "custom"})
-    return _start(db, actor, body, await code.read())
+    return _start(db, actor, body, code.file.read())
 
 
 @router.get("/training-runs", tags=["training"])
@@ -272,7 +272,7 @@ def list_versions(model_id: str, actor=Depends(current_actor), db: Session = Dep
 
 
 @router.post("/models/{model_id}/versions", status_code=201, tags=["registry"])
-async def upload_version(model_id: str, file: UploadFile = File(..., description="Orrery model package (.tar.gz)"),
+def upload_version(model_id: str, file: UploadFile = File(..., description="Orrery model package (.tar.gz)"),
                          description: str | None = Form(None), trusted: bool = Form(False),
                          actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     """Register an externally built model package. Untrusted by default (spec §12.5)."""
@@ -280,7 +280,7 @@ async def upload_version(model_id: str, file: UploadFile = File(..., description
     project_for(db, actor, m.project_id)
     with tempfile.TemporaryDirectory() as d:
         arc = Path(d) / "model.tar.gz"
-        arc.write_bytes(await file.read())
+        arc.write_bytes(file.file.read())
         try:
             manifest = read_manifest(unpack(arc, Path(d) / "x"))  # manifest is JSON; no model code is loaded
         except Exception as e:  # noqa: BLE001

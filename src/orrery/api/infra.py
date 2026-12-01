@@ -269,7 +269,7 @@ def agent_download(uri: str, agent: Agent = Depends(current_agent), db: Session 
 
 
 @router.post("/agent/artifacts", tags=["agent-protocol"])
-async def agent_upload(file: UploadFile = File(...), kind: str = Form(...), job_id: str = Form(...),
+def agent_upload(file: UploadFile = File(...), kind: str = Form(...), job_id: str = Form(...),
                        agent: Agent = Depends(current_agent), db: Session = Depends(get_db, scope="function")):
     j = _agent_job(db, agent, job_id)
     if kind not in ("model", "dataset", "report"):
@@ -277,7 +277,7 @@ async def agent_upload(file: UploadFile = File(...), kind: str = Form(...), job_
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "upload"
         with open(p, "wb") as f:
-            while chunk := await file.read(1024 * 1024):
+            while chunk := file.file.read(1024 * 1024):
                 f.write(chunk)
         digest = sha256_file(p)
         ext = ".tar.gz" if kind == "model" else ".parquet" if kind == "dataset" else ""
