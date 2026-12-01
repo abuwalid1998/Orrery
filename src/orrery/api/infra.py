@@ -19,7 +19,16 @@ from ..security import AGENT_TOKEN_PREFIX, ENROLL_TOKEN_PREFIX, new_token, token
 from ..services import deployments as dep_svc
 from ..services import jobs as jobs_svc
 from ..storage import LocalArtifactStore, get_store, sha256_file
-from .common import ApiError, current_actor, current_agent, fetch, member_project_ids, serialize
+from .common import (
+    ApiError,
+    current_actor,
+    current_agent,
+    fetch,
+    member_project_ids,
+    project_for,
+    require_admin,
+    serialize,
+)
 
 router = APIRouter()
 
@@ -46,6 +55,7 @@ def list_envs(actor=Depends(current_actor), db: Session = Depends(get_db, scope=
 
 @router.post("/environments", status_code=201, tags=["environments"])
 def create_env(body: EnvironmentIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    require_admin(db, actor, "environment registration")
     if db.execute(select(Environment).where(Environment.name == body.name)).scalar_one_or_none():
         raise ApiError(409, "conflict", "environment name already exists")
     token = new_token(ENROLL_TOKEN_PREFIX)
@@ -65,6 +75,7 @@ def create_env(body: EnvironmentIn, actor=Depends(current_actor), db: Session = 
 
 @router.post("/environments/{env_id}/enrollment-token", tags=["environments"])
 def rotate_enrollment(env_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    require_admin(db, actor, "agent enrollment")
     e = fetch(db, Environment, env_id, "environment")
     token = new_token(ENROLL_TOKEN_PREFIX)
     e.enrollment_token_hash = token_digest(token)
@@ -74,6 +85,7 @@ def rotate_enrollment(env_id: str, actor=Depends(current_actor), db: Session = D
 
 @router.patch("/environments/{env_id}", tags=["environments"])
 def patch_env(env_id: str, body: dict[str, Any], actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    require_admin(db, actor, "environment changes")
     e = fetch(db, Environment, env_id, "environment")
     before = {"quota": e.quota, "description": e.description}
     if "quota" in body:
@@ -87,6 +99,7 @@ def patch_env(env_id: str, body: dict[str, Any], actor=Depends(current_actor), d
 
 @router.post("/agents/{agent_id}/revoke", tags=["environments"])
 def revoke_agent(agent_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    require_admin(db, actor, "agent revocation")
     a = fetch(db, Agent, agent_id, "agent")
     a.status = "revoked"
     audit.record(db, actor, "agent.revoked", "agent", a.id)
@@ -115,6 +128,10 @@ def get_job(job_id: str, actor=Depends(current_actor), db: Session = Depends(get
 @router.post("/jobs/{job_id}/cancel", tags=["environments"])
 def cancel_job(job_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     j = fetch(db, Job, job_id, "job")
+    if j.project_id:
+        project_for(db, actor, j.project_id, "write")
+    else:
+        require_admin(db, actor, "cancelling platform jobs")
     jobs_svc.cancel(db, j)
     audit.record(db, actor, "job.cancel_requested", "job", j.id, project_id=j.project_id)
     return serialize(j, {"logs", "payload"})

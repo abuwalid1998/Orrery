@@ -20,7 +20,16 @@ from ..models import Dataset, DataSource, Pipeline, PipelineRun, Project, Projec
 from ..secrets_store import delete_secret, put_secret, resolve_secret
 from ..services import data as data_svc
 from ..services import lifecycle
-from .common import ApiError, current_actor, fetch, member_project_ids, not_found, project_for, serialize
+from .common import (
+    ApiError,
+    current_actor,
+    fetch,
+    member_project_ids,
+    not_found,
+    project_for,
+    require_admin,
+    serialize,
+)
 
 router = APIRouter()
 
@@ -64,7 +73,7 @@ def get_project(project_id: str, actor=Depends(current_actor), db: Session = Dep
 
 @router.patch("/projects/{project_id}", tags=["projects"])
 def patch_project(project_id: str, body: ProjectPatch, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
-    p = project_for(db, actor, project_id)
+    p = project_for(db, actor, project_id, "manage")
     before = serialize(p)
     for k, v in body.model_dump(exclude_none=True).items():
         setattr(p, k, v)
@@ -72,18 +81,89 @@ def patch_project(project_id: str, body: ProjectPatch, actor=Depends(current_act
     return serialize(p)
 
 
-@router.post("/projects/{project_id}/members", tags=["projects"])
-def add_member(project_id: str, body: dict[str, str], actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+@router.get("/projects/{project_id}/members", tags=["projects"])
+def list_members(project_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     from ..models import User
 
-    project_for(db, actor, project_id)
-    user = db.execute(select(User).where(User.username == body.get("username"))).scalar_one_or_none()
+    project_for(db, actor, project_id, "read")
+    out = []
+    for m in db.execute(select(ProjectMember).where(ProjectMember.project_id == project_id)).scalars():
+        u = db.get(User, m.user_id)
+        out.append({"user_id": m.user_id, "username": u.username if u else None, "display_name": u.display_name if u else None,
+                    "role": "editor" if m.role == "engineer" else m.role, "source": m.source or "manual",
+                    "global_role": (u.role or "user") if u else None, "added_at": m.created_at.isoformat()})
+    return out
+
+
+class MemberIn(BaseModel):
+    username: str
+    role: str = "editor"
+
+
+def _check_role(role: str) -> None:
+    from ..access import PROJECT_ROLES
+
+    if role not in PROJECT_ROLES:
+        raise ApiError(400, "invalid_role", f"role must be one of {list(PROJECT_ROLES)}")
+
+
+def _owners_left(db: Session, project_id: str, excluding: str) -> int:
+    return sum(1 for m in db.execute(select(ProjectMember).where(ProjectMember.project_id == project_id,
+                                                                 ProjectMember.role == "owner")).scalars()
+               if m.user_id != excluding)
+
+
+@router.post("/projects/{project_id}/members", tags=["projects"])
+def add_member(project_id: str, body: MemberIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    from ..models import User
+
+    project_for(db, actor, project_id, "manage")
+    _check_role(body.role)
+    user = db.execute(select(User).where(User.username == body.username)).scalar_one_or_none()
     if user is None:
         raise not_found("user")
-    if db.get(ProjectMember, {"project_id": project_id, "user_id": user.id}) is None:
-        db.add(ProjectMember(project_id=project_id, user_id=user.id))
+    m = db.get(ProjectMember, {"project_id": project_id, "user_id": user.id})
+    if m is None:
+        db.add(ProjectMember(project_id=project_id, user_id=user.id, role=body.role))
+    else:
+        m.role, m.source = body.role, None
     audit.record(db, actor, "project.member_added", "project", project_id, project_id=project_id,
-                 details={"username": user.username})
+                 details={"username": user.username, "role": body.role})
+    return {"ok": True, "username": user.username, "role": body.role}
+
+
+class RoleIn(BaseModel):
+    role: str
+
+
+@router.patch("/projects/{project_id}/members/{user_id}", tags=["projects"])
+def change_member(project_id: str, user_id: str, body: RoleIn, actor=Depends(current_actor),
+                  db: Session = Depends(get_db, scope="function")):
+    project_for(db, actor, project_id, "manage")
+    _check_role(body.role)
+    m = db.get(ProjectMember, {"project_id": project_id, "user_id": user_id})
+    if m is None:
+        raise not_found("member")
+    if m.role == "owner" and body.role != "owner" and _owners_left(db, project_id, user_id) == 0:
+        raise ApiError(409, "last_owner", "a project needs at least one owner")
+    before = m.role
+    m.role, m.source = body.role, None
+    audit.record(db, actor, "project.member_role_changed", "project", project_id, project_id=project_id,
+                 details={"user_id": user_id, "from": before, "to": body.role})
+    return {"ok": True}
+
+
+@router.delete("/projects/{project_id}/members/{user_id}", tags=["projects"])
+def remove_member(project_id: str, user_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    project_for(db, actor, project_id, "manage")
+    m = db.get(ProjectMember, {"project_id": project_id, "user_id": user_id})
+    if m is None:
+        raise not_found("member")
+    if m.role == "owner" and _owners_left(db, project_id, user_id) == 0:
+        raise ApiError(409, "last_owner", "a project needs at least one owner")
+    db.delete(m)
+    audit.record(db, actor, "project.member_removed", "project", project_id, project_id=project_id,
+                 details={"user_id": user_id})
     return {"ok": True}
 
 
@@ -107,6 +187,8 @@ def list_secrets(project_id: str | None = None, actor=Depends(current_actor), db
 def upsert_secret(body: SecretIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     if body.project_id:
         project_for(db, actor, body.project_id)
+    else:
+        require_admin(db, actor, "global secrets")
     ref = put_secret(db, body.name, body.value, body.project_id)
     audit.record(db, actor, "secret.upserted", "secret", body.name, project_id=body.project_id, details={"ref": ref})
     return {"ref": ref}
@@ -116,6 +198,8 @@ def upsert_secret(body: SecretIn, actor=Depends(current_actor), db: Session = De
 def remove_secret(name: str, project_id: str | None = None, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     if project_id:
         project_for(db, actor, project_id)
+    else:
+        require_admin(db, actor, "global secrets")
     if not delete_secret(db, name, project_id):
         raise not_found("secret")
     audit.record(db, actor, "secret.deleted", "secret", name, project_id=project_id)

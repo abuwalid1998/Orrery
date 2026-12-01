@@ -15,7 +15,7 @@ from .. import audit
 from ..db import get_db
 from ..llm_gateway import PROVIDERS
 from ..models import Deployment, LLMConnection, LLMRequestLog, utcnow
-from .common import ApiError, current_actor, fetch, project_for, serialize
+from .common import ApiError, current_actor, fetch, project_for, require_admin, serialize
 
 router = APIRouter(tags=["llm"])
 
@@ -120,7 +120,9 @@ def list_connections(project_id: str | None = None, actor=Depends(current_actor)
 @router.post("/llm/connections", status_code=201)
 def create_connection(body: ConnectionIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     if body.project_id:
-        project_for(db, actor, body.project_id)
+        project_for(db, actor, body.project_id, "write")
+    else:
+        require_admin(db, actor, "organisation-wide LLM routes")
     if db.execute(select(LLMConnection).where(LLMConnection.name == body.name)).scalar_one_or_none():
         raise ApiError(409, "conflict", f"an LLM connection named '{body.name}' already exists")
     c = LLMConnection(**body.model_dump(), created_by=actor.id)
@@ -139,6 +141,8 @@ def update_connection(conn_id: str, body: ConnectionPatch, actor=Depends(current
     c = fetch(db, LLMConnection, conn_id, "LLM connection")
     if c.project_id:
         project_for(db, actor, c.project_id)
+    else:
+        require_admin(db, actor, "organisation-wide LLM routes")
     changes = body.model_dump(exclude_unset=True)
     for k, v in changes.items():
         setattr(c, k, v)
@@ -153,6 +157,8 @@ def delete_connection(conn_id: str, actor=Depends(current_actor), db: Session = 
     c = fetch(db, LLMConnection, conn_id, "LLM connection")
     if c.project_id:
         project_for(db, actor, c.project_id)
+    else:
+        require_admin(db, actor, "organisation-wide LLM routes")
     db.delete(c)
     audit.record(db, actor, "llm_connection.deleted", "llm_connection", conn_id, project_id=c.project_id,
                  details={"name": c.name})

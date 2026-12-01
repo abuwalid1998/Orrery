@@ -65,7 +65,7 @@ def recommend(body: RecommendIn, actor=Depends(current_actor), db: Session = Dep
     from ..services import advisor
 
     ds = fetch(db, Dataset, body.dataset_id, "dataset")
-    project_for(db, actor, ds.project_id)
+    project_for(db, actor, ds.project_id, "read")
     env = db.get(Environment, body.environment_id) if body.environment_id else lifecycle.default_environment(db)
     caps = (env.capabilities or {}) if env else {}
     target = body.target if body.target is not None else None
@@ -324,8 +324,21 @@ class StageIn(BaseModel):
 
 @router.post("/model-versions/{mv_id}/stage", tags=["registry"])
 def set_stage(mv_id: str, body: StageIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    from ..services.approvals import policy
+    from .approvals import gate
+
     mv = fetch(db, ModelVersion, mv_id, "model version")
-    project_for(db, actor, db.get(Model, mv.model_id).project_id)
+    model = db.get(Model, mv.model_id)
+    project = project_for(db, actor, model.project_id)
+    if body.stage == "production" and mv.stage != "production":
+        if body.stage not in lifecycle.ALLOWED_TRANSITIONS.get(mv.stage, set()):
+            raise ApiError(409, "precondition_failed", f"cannot move from {mv.stage} to production")
+        pending = gate(db, actor, project, needed=policy(project)["production_promotion"], kind="model_stage",
+                       resource_type="model_version", resource_id=mv.id,
+                       summary=f"Promote {model.name} v{mv.version} to production",
+                       payload={"model_version_id": mv.id, "stage": "production", "reason": body.reason}, reason=body.reason)
+        if pending:
+            return pending
     return serialize(lifecycle.transition(db, actor, mv, body.stage, body.reason))
 
 

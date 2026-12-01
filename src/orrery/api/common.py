@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import Actor
 from ..db import get_db
-from ..models import Agent, ApiKey, Project, ProjectMember, User, UserSession, utcnow
+from ..models import Agent, ApiKey, Project, User, UserSession, utcnow
 from ..security import AGENT_TOKEN_PREFIX, API_KEY_PREFIX, token_digest
 
 SESSION_COOKIE = "orrery_session"
@@ -105,8 +105,10 @@ def current_agent(request: Request, db: Session = Depends(get_db, scope="functio
     return agent
 
 
-def project_for(db: Session, actor: Actor, project_id: str | None) -> Project:
-    """Enforce ownership/project boundaries in service logic (RBAC-ready: see ProjectMember.role)."""
+def project_for(db: Session, actor: Actor, project_id: str | None, need: str | None = None) -> Project:
+    """Enforce project boundaries and role permissions (read | write | approve | manage)."""
+    from ..access import NEED_WORDS, default_need, permissions, project_role
+
     if not project_id:
         raise ApiError(400, "project_required", "project_id is required")
     p = db.get(Project, project_id)
@@ -115,17 +117,24 @@ def project_for(db: Session, actor: Actor, project_id: str | None) -> Project:
     restricted = getattr(actor, "api_key_project", None)
     if restricted and restricted != project_id:
         raise ApiError(403, "forbidden", "this API key is scoped to a different project")
-    if actor.type == "user":
-        m = db.get(ProjectMember, {"project_id": project_id, "user_id": actor.id})
-        if m is None:
-            raise ApiError(403, "forbidden", "you are not a member of this project")
+    need = need or default_need()
+    role = project_role(db, actor, project_id)
+    if role is None:
+        raise ApiError(403, "forbidden", "you are not a member of this project")
+    if need not in permissions(role):
+        raise ApiError(403, "forbidden", f"your role '{role}' cannot {NEED_WORDS.get(need, need)} project '{p.name}'",
+                       {"role": role, "required": need})
     return p
 
 
 def member_project_ids(db: Session, actor: Actor) -> list[str]:
-    restricted = getattr(actor, "api_key_project", None)
-    if restricted:
-        return [restricted]
-    if actor.type == "user":
-        return [m.project_id for m in db.execute(select(ProjectMember).where(ProjectMember.user_id == actor.id)).scalars()]
-    return [p.id for p in db.execute(select(Project)).scalars()]
+    from ..access import visible_project_ids
+
+    return visible_project_ids(db, actor)
+
+
+def require_admin(db: Session, actor: Actor, what: str = "this operation") -> None:
+    from ..access import is_admin
+
+    if not is_admin(db, actor):
+        raise ApiError(403, "forbidden", f"only administrators can perform {what}")

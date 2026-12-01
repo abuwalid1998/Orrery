@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     session_ttl_minutes: int = 12 * 60
     cookie_secure: bool = False
     login_max_attempts: int = 10
+    # Password sign-in: enabled | admins_only (break-glass for administrators when SSO is the norm) | disabled
+    local_login: str = "enabled"
+    approval_ttl_days: int = 14
 
     embedded_agent: bool = True
     agent_heartbeat_timeout_s: int = 45

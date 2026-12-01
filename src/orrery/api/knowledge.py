@@ -11,7 +11,16 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..db import get_db
-from ..models import Dataset, KBDocument, KBEvaluation, KBVersion, KnowledgeBase, LLMConnection, utcnow
+from ..models import (
+    Dataset,
+    KBDocument,
+    KBEvaluation,
+    KBVersion,
+    KnowledgeBase,
+    LLMConnection,
+    Project,
+    utcnow,
+)
 from ..rag.extract import SUPPORTED
 from ..rag.stores import STORE_TYPES, StoreError, make_store
 from ..services import knowledge as svc
@@ -48,9 +57,9 @@ class KBPatch(BaseModel):
     validation: dict[str, Any] | None = None
 
 
-def _kb(db: Session, actor, kb_id: str) -> KnowledgeBase:
+def _kb(db: Session, actor, kb_id: str, need: str | None = None) -> KnowledgeBase:
     kb = fetch(db, KnowledgeBase, kb_id, "knowledge base")
-    project_for(db, actor, kb.project_id)
+    project_for(db, actor, kb.project_id, need)
     return kb
 
 
@@ -138,7 +147,7 @@ def delete_kb(kb_id: str, actor=Depends(current_actor), db: Session = Depends(ge
 
 @router.post("/knowledge-bases/{kb_id}/test-store")
 def test_store(kb_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
-    kb = _kb(db, actor, kb_id)
+    kb = _kb(db, actor, kb_id, "read")
     secret = svc._secret(db, kb.store.get("secret_ref"), kb.project_id)
     db.commit()
     try:
@@ -267,8 +276,21 @@ class ActivateIn(BaseModel):
 @router.post("/knowledge-bases/{kb_id}/versions/{version}/activate")
 def activate(kb_id: str, version: int, body: ActivateIn | None = None, actor=Depends(current_actor),
              db: Session = Depends(get_db, scope="function")):
+    from ..services.approvals import policy
+    from .approvals import gate
+
     kb = _kb(db, actor, kb_id)
-    svc.activate(db, actor, kb, version, (body or ActivateIn()).override_reason)
+    reason = (body or ActivateIn()).override_reason
+    v = db.execute(select(KBVersion).where(KBVersion.kb_id == kb.id, KBVersion.version == version)).scalar_one_or_none()
+    project = db.get(Project, kb.project_id)
+    if v is not None and v.validation_status == "FAIL" and reason:
+        pending = gate(db, actor, project, needed=policy(project)["knowledge_override"], kind="kb_activate",
+                       resource_type="knowledge_base", resource_id=kb.id,
+                       summary=f"Activate {kb.name} v{version}, which failed validation",
+                       payload={"kb_id": kb.id, "version": version, "override_reason": reason}, reason=reason)
+        if pending:
+            return pending
+    svc.activate(db, actor, kb, version, reason)
     return _summary(db, kb)
 
 
@@ -285,7 +307,7 @@ class SearchIn(BaseModel):
 
 @router.post("/knowledge-bases/{kb_id}/search")
 def search(kb_id: str, body: SearchIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
-    kb = _kb(db, actor, kb_id)
+    kb = _kb(db, actor, kb_id, "read")
     return svc.search(db, kb, body.query, top_k=body.top_k, mode=body.mode, version=body.version, min_score=body.min_score)
 
 

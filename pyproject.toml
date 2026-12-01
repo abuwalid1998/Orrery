@@ -42,6 +42,7 @@ dependencies = [
   "python-multipart>=0.0.9",
   "pyyaml>=6.0",
   "anthropic>=2.0",
+  "pyjwt[crypto]>=2.8",
 ]
 
 [project.optional-dependencies]

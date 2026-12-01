@@ -25,6 +25,7 @@ from ..models import (
     Job,
     Model,
     ModelVersion,
+    Project,
     ScenarioRun,
     ScenarioSuite,
     ShadowTest,
@@ -102,6 +103,19 @@ def create_deployment(body: DeploymentIn, actor=Depends(current_actor), db: Sess
     from ..services.lifecycle import default_environment
 
     env = fetch(db, Environment, body.environment_id, "environment") if body.environment_id else default_environment(db)
+    from ..services.approvals import policy
+    from ..services.deployments import DEPLOYABLE_STAGES
+    from .approvals import gate
+
+    project = db.get(Project, body.project_id)
+    pol = policy(project)
+    override = body.skip_quality_gates and mv.stage not in DEPLOYABLE_STAGES
+    protected = env.id in pol["protected_environments"]
+    if (override and pol["quality_gate_override"]) or protected:
+        if db.execute(select(Deployment).where(Deployment.name == body.name)).scalar_one_or_none():
+            raise ApiError(409, "conflict", f"a deployment named '{body.name}' already exists")
+        if override and not body.reason:
+            raise ApiError(400, "reason_required", "a reason is required to deploy a version that has not passed its gates")
     if body.require_preflight:
         from ..services import preflight
 
@@ -112,6 +126,16 @@ def create_deployment(body: DeploymentIn, actor=Depends(current_actor), db: Sess
         if last["verdict"] == "blocked":
             raise ApiError(409, "preflight_blocked", "the latest preflight is blocked: " + "; ".join(
                 c["title"] + " — " + c["detail"] for c in last["checks"] if c["status"] == "fail"), last)
+    pending = gate(db, actor, project, needed=(override and pol["quality_gate_override"]) or protected,
+                   kind="deployment_create", resource_type="deployment", resource_id=body.name,
+                   summary=f"Deploy {m.name} v{mv.version} as '{body.name}' to {env.name}"
+                           + (" without passed quality gates" if override else ""),
+                   payload={"name": body.name, "model_version_id": mv.id, "environment_id": env.id, "replicas": body.replicas,
+                            "resources": body.resources, "autoscaling": body.autoscaling, "serving": body.serving,
+                            "adapter": body.adapter, "auth_required": body.auth_required,
+                            "skip_quality_gates": body.skip_quality_gates, "reason": body.reason}, reason=body.reason)
+    if pending:
+        return pending
     d = svc.create(db, actor, project_id=body.project_id, name=body.name, mv=mv, environment=env, replicas=body.replicas,
                    resources=body.resources, autoscaling=body.autoscaling, serving=body.serving, adapter=body.adapter,
                    auth_required=body.auth_required, skip_quality_gates=body.skip_quality_gates, reason=body.reason,
@@ -153,10 +177,29 @@ class UpdateIn(BaseModel):
 
 @router.post("/deployments/{dep_id}/update", status_code=202, tags=["deployments"])
 def update_deployment(dep_id: str, body: UpdateIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    from ..services.approvals import policy
+    from ..services.deployments import DEPLOYABLE_STAGES
+    from .approvals import gate
+
     d = _dep(db, actor, dep_id)
     mv = _resolve_version(db, body)
     if mv.model_id != d.model_id:
         raise ApiError(400, "model_mismatch", "a deployment serves one model family; create a new deployment instead")
+    project = db.get(Project, d.project_id)
+    pol = policy(project)
+    override = body.skip_quality_gates and mv.stage not in DEPLOYABLE_STAGES
+    env = db.get(Environment, d.environment_id)
+    pending = gate(db, actor, project,
+                   needed=(override and pol["quality_gate_override"]) or d.environment_id in pol["protected_environments"],
+                   kind="deployment_update", resource_type="deployment", resource_id=d.id,
+                   summary=f"Roll out version {mv.version} to '{d.name}' on {env.name if env else d.environment_id} ({body.strategy})"
+                           + (" without passed quality gates" if override else ""),
+                   payload={"deployment_id": d.id, "model_version_id": mv.id,
+                            "strategy": "rolling" if body.strategy == "blue_green" else body.strategy,
+                            "canary_weight": body.canary_weight, "skip_quality_gates": body.skip_quality_gates,
+                            "reason": body.reason, "analysis": body.analysis}, reason=body.reason)
+    if pending:
+        return pending
     rev = svc.update(db, actor, d, mv, strategy="rolling" if body.strategy == "blue_green" else body.strategy,
                      canary_weight=body.canary_weight, skip_quality_gates=body.skip_quality_gates, reason=body.reason,
                      simulate_failure=body.simulate_failure, analysis=body.analysis)

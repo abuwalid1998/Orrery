@@ -47,7 +47,7 @@ def bootstrap() -> dict[str, str | None]:
         if db.execute(select(User).limit(1)).scalar_one_or_none() is None:
             pw = os.environ.get("ORRERY_ADMIN_PASSWORD") or secrets.token_urlsafe(12)
             user = User(username=os.environ.get("ORRERY_ADMIN_USER", "admin"), display_name="Administrator",
-                        password_hash=hash_password(pw))
+                        password_hash=hash_password(pw), role="admin")
             db.add(user)
             db.flush()
             audit.record(db, audit.SYSTEM, "user.bootstrap", "user", user.id, details={"username": user.username})
@@ -59,6 +59,13 @@ def bootstrap() -> dict[str, str | None]:
                 except OSError:
                     pass
                 out["admin_password"] = pw
+        if db.execute(select(User).where(User.role == "admin")).first() is None:
+            # Upgrade from a release without roles: the first account becomes the administrator.
+            first = db.execute(select(User).order_by(User.created_at).limit(1)).scalar_one_or_none()
+            if first is not None:
+                first.role = "admin"
+                audit.record(db, audit.SYSTEM, "user.role_changed", "user", first.id,
+                             details={"role": "admin", "reason": "first account promoted when roles were introduced"})
         boot_token = os.environ.get("ORRERY_BOOTSTRAP_ENROLLMENT_TOKEN")
         if boot_token:
             # Containerised installs: pre-provision a worker environment whose agents can self-enroll.
@@ -173,6 +180,9 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
     async def correlation(request: Request, call_next):
         cid = request.headers.get("x-correlation-id") or request.headers.get("x-request-id") or uuid.uuid4().hex
         token = audit.correlation_id_var.set(cid)
+        from .access import request_method_var
+
+        request_method_var.set(request.method)
         t0 = time.perf_counter()
         try:
             response = await call_next(request)
@@ -259,13 +269,15 @@ def create_app(mode: str | None = None, start_agent: bool | None = None) -> Fast
         app.include_router(llm_router)
 
     if mode in ("all", "api"):
+        from .api import approvals as approvals_api
         from .api import auth, infra, ml, ops, serving, workspace
         from .api import automation as automation_api
         from .api import knowledge as knowledge_api
         from .api import llm as llm_api
+        from .api import sso as sso_api
 
         for r in (auth.router, workspace.router, ml.router, infra.router, serving.router, ops.router, automation_api.router,
-                  llm_api.router, knowledge_api.router):
+                  llm_api.router, knowledge_api.router, approvals_api.router, sso_api.router):
             app.include_router(r, prefix="/api/v1")
 
         if CONSOLE_DIR.exists() and (CONSOLE_DIR / "index.html").exists():

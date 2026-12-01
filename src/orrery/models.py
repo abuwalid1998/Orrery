@@ -60,6 +60,10 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(254))
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="active")
+    role: Mapped[str | None] = mapped_column(String(20), default="user")  # admin | user (NULL = user)
+    auth_provider: Mapped[str | None] = mapped_column(String(60))  # NULL/local, or an identity provider name
+    external_id: Mapped[str | None] = mapped_column(String(255), index=True)  # IdP subject ("sub")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _ts()
 
 
@@ -102,17 +106,19 @@ class Project(Base):
     description: Mapped[str | None] = mapped_column(Text)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    approval_policy: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="active")
     created_at: Mapped[datetime] = _ts()
 
 
 class ProjectMember(Base):
-    """Membership without roles. A `role` column is reserved so RBAC can be added later (spec §2.2)."""
+    """Project membership and role: viewer | editor | approver | owner (legacy "engineer" = editor)."""
 
     __tablename__ = "project_members"
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    role: Mapped[str] = mapped_column(String(40), default="engineer")
+    role: Mapped[str] = mapped_column(String(40), default="editor")
+    source: Mapped[str | None] = mapped_column(String(60))  # NULL = granted manually, or "sso:<provider>"
     created_at: Mapped[datetime] = _ts()
 
 
@@ -781,3 +787,62 @@ class KBEvaluation(Base):
     created_by: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = _ts()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class IdentityProvider(Base):
+    """An OpenID Connect identity provider (Entra ID / Azure AD, Okta, ADFS, Keycloak, Ping, Google…)."""
+
+    __tablename__ = "identity_providers"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("idp"))
+    name: Mapped[str] = mapped_column(String(60), unique=True)  # slug used in URLs
+    display_name: Mapped[str] = mapped_column(String(120))
+    type: Mapped[str] = mapped_column(String(20), default="oidc")
+    issuer: Mapped[str] = mapped_column(String(500))
+    client_id: Mapped[str] = mapped_column(String(300))
+    secret_ref: Mapped[str | None] = mapped_column(String(300))  # client secret (secret://…); omit for public clients
+    scopes: Mapped[str] = mapped_column(String(300), default="openid profile email")
+    claims: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # username, email, name, groups claim names
+    group_mappings: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # [{group, role, project_id?}]
+    allowed_domains: Mapped[list[str]] = mapped_column(JSON, default=list)
+    auto_create_users: Mapped[bool] = mapped_column(Boolean, default=True)
+    sync_roles: Mapped[bool] = mapped_column(Boolean, default=True)  # re-apply group mappings at every login
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _ts()
+
+
+class SSOState(Base):
+    """Short-lived login state (CSRF state, nonce, PKCE verifier) shared by all control-plane replicas."""
+
+    __tablename__ = "sso_states"
+    state: Mapped[str] = mapped_column(String(80), primary_key=True)
+    provider_id: Mapped[str] = mapped_column(String(40))
+    nonce: Mapped[str] = mapped_column(String(80))
+    code_verifier: Mapped[str] = mapped_column(String(128))
+    redirect_to: Mapped[str] = mapped_column(String(300), default="/")
+    created_at: Mapped[datetime] = _ts()
+
+
+class ApprovalRequest(Base):
+    """Four-eyes control: a sensitive action waits for a second person's approval, then executes."""
+
+    __tablename__ = "approval_requests"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("apr"))
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    resource_type: Mapped[str] = mapped_column(String(40))
+    resource_id: Mapped[str | None] = mapped_column(String(80))
+    summary: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    reason: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|approved|rejected|cancelled|failed|expired
+    requested_by: Mapped[str | None] = mapped_column(String(40))
+    requested_by_name: Mapped[str | None] = mapped_column(String(200))
+    decided_by: Mapped[str | None] = mapped_column(String(40))
+    decided_by_name: Mapped[str | None] = mapped_column(String(200))
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

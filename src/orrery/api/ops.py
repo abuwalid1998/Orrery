@@ -212,6 +212,10 @@ def list_channels(project_id: str | None = None, actor=Depends(current_actor), d
 def create_channel(body: ChannelIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     if body.project_id:
         project_for(db, actor, body.project_id)
+    else:
+        from .common import require_admin
+
+        require_admin(db, actor, "organisation-wide notification channels")
     c = NotificationChannel(**body.model_dump())
     db.add(c)
     db.flush()
