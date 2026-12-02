@@ -124,12 +124,14 @@ Controls on every route:
 | `guardrails.blocked_terms` | Rejects requests that mention them (`400 policy_violation`). |
 | `guardrails.max_input_chars` | Caps the input size. |
 | `guardrails.system_prompt` | An enforced system prompt, prepended to every call. |
+| `guardrails.detect_injection` | `"block"` rejects user messages that look like prompt-injection attempts ("ignore previous instructions", fake system turns, requests to reveal the system prompt, hidden or encoded instructions) with `400 prompt_injection`. |
 | `guardrails.log_payloads` | Stores the redacted prompt and response in the usage log. Off by default, so only metadata is kept. |
 | `rate_limit_rpm` | Requests per minute per API key. |
 | `fallback` | Another route to use when this one times out, is unreachable, returns 5xx or is rate-limited. |
 | `pricing` | USD per million input/output tokens, used for cost reporting. |
 
-**Usage & cost** shows requests, error rate, tokens, cost, p50/p95 latency, fallbacks and redactions per route.
+**Usage & cost** shows requests, error rate, tokens, cost, p50/p95 latency, time to first token, user feedback,
+answer quality (faithfulness, "don't know" rate, injection rate), fallbacks and redactions per route.
 The same data is available from `GET /api/v1/llm/usage` and `/api/v1/llm/requests`, and as Prometheus metrics:
 `orrery_llm_requests_total`, `orrery_llm_tokens_total` and `orrery_llm_latency_seconds`.
 
@@ -168,8 +170,76 @@ base URL and the key. To switch providers, change `model`; the code stays the sa
 | Endpoint | |
 |---|---|
 | `GET /llm/v1/models` | routes and fine-tuned deployments this key may use |
-| `POST /llm/v1/chat/completions` | chat; `stream: true` returns server-sent events |
+| `POST /llm/v1/chat/completions` | chat; `stream: true` streams tokens as server-sent events; `tools` for tool calling |
+| `POST /llm/v1/feedback` | thumbs up/down or a 1–5 rating on an answer, by `request_id` |
 | `POST /llm/v1/embeddings` | pass-through for OpenAI / Azure / OpenAI-compatible routes |
 
-Current limits: tool/function calling is not proxied yet, and streaming responses are sent as complete chunks
-rather than token by token.
+### Streaming
+
+`stream: true` relays tokens as the model produces them, in the OpenAI chunk format, for every provider:
+OpenAI-style servers are relayed chunk by chunk, Claude streams through the official SDK, and fine-tuned Orrery
+deployments stream from the model runtime. RAG routes stream the answer too.
+
+```python
+for chunk in client.chat.completions.create(model="assistant", stream=True,
+                                            messages=[{"role": "user", "content": "Write a short welcome note"}]):
+    if chunk.choices and chunk.choices[0].delta.content:
+        print(chunk.choices[0].delta.content, end="", flush=True)
+```
+
+- The **last chunk** has no choices. It carries `usage` and the `orrery` block: `request_id`, `served_by`,
+  `ttft_ms` (time to first token), `cost_usd`, and for RAG routes the `citations` and `quality` scores.
+- A **fallback** route is used only if the primary fails before the first token, so a caller never receives a
+  mixed answer. An error after that point ends the stream with an `error` event.
+- Guardrails, rate limits and logging apply as without streaming. When a provider does not report token counts for
+  a stream, they are estimated and logged as such.
+- Orrery SDK: `for piece in c.chat_stream("assistant", "Hello"):` yields text pieces, then the `orrery` block as a dict.
+
+### Tool calling
+
+Send OpenAI-format `tools` and `tool_choice`. The gateway passes them to OpenAI, Azure OpenAI and OpenAI-compatible
+servers unchanged, and converts them for Claude in both directions: tool definitions, `tool_calls` in the answer,
+assistant tool calls and `role: "tool"` results in the history. With streaming, tool-call arguments arrive as
+`delta.tool_calls` fragments, exactly as with OpenAI.
+
+```python
+tools = [{"type": "function", "function": {"name": "get_balance", "description": "Account balance",
+          "parameters": {"type": "object", "properties": {"account": {"type": "string"}}, "required": ["account"]}}}]
+r = client.chat.completions.create(model="claude-route", messages=msgs, tools=tools)
+call = r.choices[0].message.tool_calls[0]          # finish_reason == "tool_calls"
+msgs += [r.choices[0].message, {"role": "tool", "tool_call_id": call.id, "content": run(call)}]
+r = client.chat.completions.create(model="claude-route", messages=msgs, tools=tools)
+```
+
+Your application runs the tools; the gateway never executes them. RAG routes and fine-tuned deployments do not
+accept `tools` (`400 unsupported`), and the legacy `functions` field is rejected in favour of `tools`.
+
+### Feedback and answer-quality monitoring
+
+Every answer has an `orrery.request_id`. Send what the end user thought of it:
+
+```bash
+curl http://orrery.internal:8600/llm/v1/feedback -H "Authorization: Bearer $ORRERY_API_KEY" \
+  -H "Content-Type: application/json" -d '{"request_id": "chatcmpl-…", "rating": "down", "comment": "wrong branch hours"}'
+```
+
+`rating` is `"up"`, `"down"` or 1–5. The Orrery SDK equivalent is `c.llm_feedback(request_id, "up")`, and the
+playground has thumbs buttons. Feedback is stored on the request log entry.
+
+**Alerts** on a route use these metrics (`GET /api/v1/llm/alert-metrics`):
+
+| Metric | |
+|---|---|
+| `llm_error_rate`, `llm_p95_latency_ms`, `llm_ttft_p95_ms`, `llm_cost_usd` | reliability, speed and spend |
+| `llm_thumbs_down_rate` | share of rated answers that users rated down |
+| `llm_faithfulness` | mean share of answer sentences supported by the retrieved sources (RAG routes) |
+| `llm_unknown_rate` | share of RAG answers that said "I don't know" — a rising value suggests missing content |
+| `llm_injection_rate` | share of RAG requests where retrieved passages contained injected instructions |
+
+```python
+c._json("POST", "/api/v1/alert-rules", json={"project_id": pid, "name": "Unhappy users", "llm_route": "assistant",
+        "metric": "llm_thumbs_down_rate", "op": ">", "threshold": 0.2, "window_s": 3600, "min_samples": 20})
+```
+
+Create them in **LLM Studio → Usage & cost → Answer-quality alerts** too. They notify through the project's
+channels (Slack, Teams, e-mail, webhooks), with the same cooldown and de-duplication as model alerts.

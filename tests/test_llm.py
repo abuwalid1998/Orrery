@@ -32,6 +32,23 @@ class FakeUpstream:
                 elif self.path.endswith("/embeddings"):
                     out = {"object": "list", "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}],
                            "model": body.get("model"), "usage": {"prompt_tokens": 3, "total_tokens": 3}}
+                elif body.get("stream"):
+                    last = body["messages"][-1]["content"]
+                    words = f"echo: {last}".split(" ")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    for i, w in enumerate(words):
+                        piece = w if i == 0 else " " + w
+                        self.wfile.write(("data: " + json.dumps({"id": "c", "object": "chat.completion.chunk", "model": body.get("model"),
+                                                                 "choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}]}) + "\n\n").encode())
+                        self.wfile.flush()
+                    self.wfile.write(("data: " + json.dumps({"id": "c", "object": "chat.completion.chunk", "model": body.get("model"),
+                                                             "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}) + "\n\n").encode())
+                    if (body.get("stream_options") or {}).get("include_usage"):
+                        self.wfile.write(("data: " + json.dumps({"id": "c", "choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": len(words), "total_tokens": 7 + len(words)}}) + "\n\n").encode())
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    return
                 else:
                     last = body["messages"][-1]["content"]
                     out = {"id": "chatcmpl-x", "object": "chat.completion", "created": 1, "model": body.get("model"),
@@ -96,10 +113,13 @@ def test_openai_compatible_connection_with_guardrails_and_costs(client, server, 
     assert blocked.status_code == 400 and blocked.json()["error"]["code"] == "policy_violation"
     stream = chat(server, api_key, "local-llama", "hi", stream=True)
     assert stream.headers["content-type"].startswith("text/event-stream")
-    assert "data: [DONE]" in stream.text and "echo: hi" in stream.text
+    events = [json.loads(ln[6:]) for ln in stream.text.splitlines() if ln.startswith("data: {")]
+    text = "".join((c.get("delta") or {}).get("content") or "" for e in events for c in e.get("choices") or [])
+    assert "data: [DONE]" in stream.text and text == "echo: hi" and len(events) >= 3  # token-by-token, not one blob
+    assert events[-1]["orrery"]["ttft_ms"] is not None and events[-1]["usage"]["completion_tokens"] == 2
     usage = client._json("GET", "/api/v1/llm/usage", params={"project_id": llm_project})
     row = next(c for c in usage["connections"] if c["connection"] == "local-llama")
-    assert row["requests"] == 3 and row["errors"] == 1 and row["prompt_tokens"] == 200
+    assert row["requests"] == 3 and row["errors"] == 1 and row["prompt_tokens"] > 100  # streamed call estimated
     assert "jane" not in json.dumps(client._json("GET", "/api/v1/llm/requests"))  # no payloads stored by default
 
 
@@ -146,7 +166,7 @@ def test_anthropic_connection_uses_official_sdk_with_refusal_fallback(client, se
     assert "server-side-fallback-2026-07-01" in h.get("anthropic-beta", "")
     body = req["body"]
     assert body["fallbacks"] == "default" and body["system"] == "Be kind." and body["max_tokens"] == 300
-    assert body["messages"] == [{"role": "user", "content": "Hi"}] and "temperature" not in body
+    assert body["messages"] == [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}] and "temperature" not in body
     test = client._json("POST", f"/api/v1/llm/connections/{_conn_id(client, 'claude')}/test")
     assert test["ok"] and test["reply"] == "Hello from Claude"
 
@@ -210,3 +230,9 @@ def test_finetune_llm_deploy_and_chat(client, server, llm_project, api_key, tmp_
     assert isinstance(client.chat("arith-llm", "What is 4 plus 1?", max_tokens=4), str)
     models = net.get(f"{server['url']}/llm/v1/models", headers={"Authorization": f"Bearer {api_key}"}).json()
     assert "arith-llm" in {x["id"] for x in models["data"]}
+    # 4) token streaming from the self-hosted runtime, relayed by the gateway
+    r = chat(server, api_key, "arith-llm", "What is 2 plus 2?", max_tokens=6, temperature=0, stream=True)
+    assert r.status_code == 200, r.text
+    events = [json.loads(ln[6:]) for ln in r.text.splitlines() if ln.startswith("data: {")]
+    assert events[0]["choices"][0]["delta"].get("role") == "assistant"
+    assert events[-1]["orrery"]["provider"] == "orrery" and events[-1]["usage"]["completion_tokens"] >= 1

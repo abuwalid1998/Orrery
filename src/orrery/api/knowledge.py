@@ -137,7 +137,9 @@ def delete_kb(kb_id: str, actor=Depends(current_actor), db: Session = Depends(ge
     routes = db.execute(select(LLMConnection).where(LLMConnection.provider == "rag", LLMConnection.model == kb.id)).scalars().all()
     if routes:
         raise ApiError(409, "in_use", f"delete the RAG route(s) {[r.name for r in routes]} first")
-    for m in (KBEvaluation, KBVersion, KBDocument):
+    from ..models import KBSource
+
+    for m in (KBEvaluation, KBVersion, KBDocument, KBSource):
         for row in db.execute(select(m).where(m.kb_id == kb.id)).scalars():
             db.delete(row)
     db.delete(kb)
@@ -366,6 +368,102 @@ def get_evaluation(eval_id: str, actor=Depends(current_actor), db: Session = Dep
     return serialize(ev)
 
 
+class SourceIn(BaseModel):
+    type: str = Field(description="urls | sitemap | s3 | sharepoint")
+    name: str
+    config: dict[str, Any] = Field(default_factory=dict)
+    secret_ref: str | None = Field(None, description="secret:// reference (S3 secret key, SharePoint client secret)")
+    enabled: bool = True
+
+
+@router.get("/knowledge-source-types")
+def source_types(actor=Depends(current_actor)):
+    from ..services.kb_sources import SOURCE_TYPES
+
+    return [{"name": k, **v} for k, v in SOURCE_TYPES.items()]
+
+
+@router.get("/knowledge-bases/{kb_id}/sources")
+def list_sources(kb_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    from ..models import KBSource
+    from ..services.kb_sources import describe
+
+    kb = _kb(db, actor, kb_id)
+    return [describe(s) for s in db.execute(select(KBSource).where(KBSource.kb_id == kb.id).order_by(KBSource.created_at)).scalars()]
+
+
+@router.post("/knowledge-bases/{kb_id}/sources", status_code=201)
+def add_source(kb_id: str, body: SourceIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    from ..models import KBSource
+    from ..services.kb_sources import SOURCE_TYPES, SourceError, check_url, describe
+
+    kb = _kb(db, actor, kb_id)
+    if body.type not in SOURCE_TYPES:
+        raise ApiError(400, "invalid_source", f"type must be one of {list(SOURCE_TYPES)}")
+    if body.secret_ref and not body.secret_ref.startswith("secret://"):
+        raise ApiError(400, "secret_in_config", "store credentials as a secret and reference them as secret://<name>")
+    try:
+        for u in (body.config.get("urls") or []) + ([body.config["url"]] if body.config.get("url") else []):
+            check_url(str(u))
+    except SourceError as e:
+        raise ApiError(400, "invalid_source", str(e)) from e
+    s = KBSource(kb_id=kb.id, type=body.type, name=body.name, config=body.config, secret_ref=body.secret_ref,
+                 enabled=body.enabled, created_by=actor.id)
+    db.add(s)
+    db.flush()
+    audit.record(db, actor, "knowledge_base.source_added", "knowledge_base", kb.id, project_id=kb.project_id,
+                 details={"source_id": s.id, "type": s.type, "name": s.name, "config": s.config})
+    return describe(s)
+
+
+@router.delete("/knowledge-bases/{kb_id}/sources/{source_id}")
+def delete_source(kb_id: str, source_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    from ..models import KBSource
+
+    kb = _kb(db, actor, kb_id)
+    s = fetch(db, KBSource, source_id, "source")
+    if s.kb_id != kb.id:
+        raise ApiError(404, "not_found", "source not found")
+    db.delete(s)
+    audit.record(db, actor, "knowledge_base.source_removed", "knowledge_base", kb.id, project_id=kb.project_id,
+                 details={"source_id": source_id, "name": s.name})
+    return {"deleted": True, "note": "documents already synced stay until you remove them or rebuild"}
+
+
+@router.post("/knowledge-bases/{kb_id}/sources/{source_id}/test")
+def test_source(kb_id: str, source_id: str, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    from ..models import KBSource
+    from ..services.kb_sources import SourceError, _secret, connector
+
+    kb = _kb(db, actor, kb_id, "read")
+    s = fetch(db, KBSource, source_id, "source")
+    try:
+        conn = connector(s, _secret(db, s, kb.project_id))
+        db.commit()
+        items = conn.items()
+        return {"ok": True, "items": len(items), "sample": [i.name or i.key for i in items[:10]]}
+    except SourceError as e:
+        return {"ok": False, "error": str(e)}
+
+
+class RefreshIn(BaseModel):
+    source_ids: list[str] | None = None
+    build: bool = True
+
+
+@router.post("/knowledge-bases/{kb_id}/refresh", status_code=202)
+def refresh(kb_id: str, body: RefreshIn | None = None, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
+    """Sync sources in the background; when anything changed, build a new version (validation gate applies)."""
+    from ..services.kb_sources import refresh_async
+
+    kb = _kb(db, actor, kb_id)
+    b = body or RefreshIn()
+    refresh_async(kb.id, source_ids=b.source_ids, build=b.build, actor_name=actor.name or "user")
+    audit.record(db, actor, "knowledge_base.refresh_requested", "knowledge_base", kb.id, project_id=kb.project_id,
+                 details={"source_ids": b.source_ids, "build": b.build})
+    return {"queued": True}
+
+
 class ConnectIn(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$")
     llm: str = Field(description="LLM route or text-generation deployment that writes the answer")
@@ -375,6 +473,8 @@ class ConnectIn(BaseModel):
     max_context_chars: int = Field(12000, ge=500, le=200_000)
     prompt: str | None = Field(None, description="system prompt (sources are appended)")
     version: int | None = Field(None, description="pin a version; default follows the active version")
+    injection: str = Field("strip", pattern="^(strip|flag|off)$",
+                           description="retrieved passages that look like prompt injection: strip (default), flag, or off")
     guardrails: dict[str, Any] = Field(default_factory=dict)
     rate_limit_rpm: int | None = None
     description: str | None = None
@@ -386,7 +486,8 @@ def connect_llm(kb_id: str, body: ConnectIn, actor=Depends(current_actor), db: S
     from .llm import ConnectionIn, create_connection
 
     kb = _kb(db, actor, kb_id)
-    defaults = {"llm": body.llm, "top_k": body.top_k, "mode": body.mode, "max_context_chars": body.max_context_chars}
+    defaults = {"llm": body.llm, "top_k": body.top_k, "mode": body.mode, "max_context_chars": body.max_context_chars,
+                "injection": body.injection}
     for k in ("min_score", "prompt", "version"):
         if getattr(body, k) is not None:
             defaults[k] = getattr(body, k)

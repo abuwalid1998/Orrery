@@ -109,6 +109,7 @@ class RuleIn(BaseModel):
     op: str = Field(">", pattern=r"^(>|>=|<|<=|==)$")
     threshold: float
     deployment_id: str | None = None
+    llm_route: str | None = None
     window_s: int = 300
     min_samples: int = 5
     severity: str = Field("warning", pattern="^(info|warning|critical)$")
@@ -126,7 +127,10 @@ def list_rules(project_id: str, actor=Depends(current_actor), db: Session = Depe
 @router.post("/alert-rules", status_code=201, tags=["alerts"])
 def create_rule(body: RuleIn, actor=Depends(current_actor), db: Session = Depends(get_db, scope="function")):
     project_for(db, actor, body.project_id)
-    if body.metric not in monitoring.METRICS:
+    if body.llm_route:
+        if body.metric not in monitoring.LLM_METRICS:
+            raise ApiError(400, "unknown_metric", f"LLM route metrics: {sorted(monitoring.LLM_METRICS)}")
+    elif body.metric not in monitoring.METRICS:
         raise ApiError(400, "unknown_metric", f"metric must be one of {sorted(monitoring.METRICS)}")
     r = AlertRule(**body.model_dump())
     db.add(r)

@@ -573,6 +573,7 @@ class AlertRule(Base):
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("arl"))
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
     deployment_id: Mapped[str | None] = mapped_column(ForeignKey("deployments.id"))
+    llm_route: Mapped[str | None] = mapped_column(String(120))  # watch an LLM gateway route instead of a deployment
     name: Mapped[str] = mapped_column(String(200))
     metric: Mapped[str] = mapped_column(String(40))
     op: Mapped[str] = mapped_column(String(4), default=">")
@@ -705,6 +706,12 @@ class LLMRequestLog(Base):
     fallback_used: Mapped[bool] = mapped_column(Boolean, default=False)
     finish_reason: Mapped[str | None] = mapped_column(String(40))
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    quality: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # RAG: faithfulness, cited, said_unknown, injection…
+    ttft_ms: Mapped[float | None] = mapped_column(Float)  # time to first token (streaming)
+    streamed: Mapped[bool | None] = mapped_column(Boolean)
+    feedback_score: Mapped[int | None] = mapped_column(Integer)  # +1 / 0 / -1 from end users
+    feedback_comment: Mapped[str | None] = mapped_column(Text)
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class KnowledgeBase(Base):
@@ -847,3 +854,21 @@ class ApprovalRequest(Base):
     created_at: Mapped[datetime] = _ts()
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class KBSource(Base):
+    """Where a knowledge base's documents come from (web pages, sitemap, S3, SharePoint), synced on demand or a schedule."""
+
+    __tablename__ = "kb_sources"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("kbs"))
+    kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    type: Mapped[str] = mapped_column(String(20))  # urls | sitemap | s3 | sharepoint
+    name: Mapped[str] = mapped_column(String(200))
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    secret_ref: Mapped[str | None] = mapped_column(String(300))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[str | None] = mapped_column(String(20))
+    last_result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    created_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _ts()

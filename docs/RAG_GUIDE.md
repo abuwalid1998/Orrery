@@ -61,6 +61,34 @@ c._json("POST", f"/api/v1/knowledge-bases/{kb['id']}/documents/from-dataset",
 - Identical files are detected by their SHA-256 digest and marked as `duplicate`.
 - Scanned PDFs need OCR before upload. The validation gate reports PDFs that have no text.
 
+### Keep it in sync with the systems your content lives in
+
+Instead of uploading files by hand, connect **sources**. Each sync adds new files, replaces changed ones and removes
+ones deleted at the source; when anything changed, a new version is built and must pass the validation gate.
+
+| Type | `config` | Credential (`secret_ref`) |
+|---|---|---|
+| `urls` | `urls`: pages or files (HTML, PDF, DOCX, Markdown, text) | — |
+| `sitemap` | `url` of `sitemap.xml` (indexes are followed), `include` regex, `max_pages` (500). Only pages on the sitemap's host are synced. | — |
+| `sharepoint` | `tenant_id`, `client_id`, `site` (`contoso.sharepoint.com:/sites/Policies`), `drive` (default `Documents`), `folder` (recursive) | client secret of an Entra ID app with the **Sites.Read.All** application permission (or `Sites.Selected`) |
+| `s3` | `bucket`, `prefix`, `region`, `endpoint_url` (MinIO / S3-compatible), `access_key_id` | secret access key (omit both to use the instance role) |
+
+```python
+ref = c._json("PUT", "/api/v1/secrets", json={"name": "sp-secret", "value": "…", "project_id": pid})["ref"]
+c.add_knowledge_source(kb["id"], "sharepoint", "Customer policies", {
+    "tenant_id": "…", "client_id": "…", "site": "contoso.sharepoint.com:/sites/Policies", "folder": "Customer Policies"},
+    secret_ref=ref)
+c.add_knowledge_source(kb["id"], "sitemap", "Public site", {"url": "https://www.example.com/sitemap.xml", "include": "/help/"})
+c.refresh_knowledge_base(kb["id"])        # sync in the background, build if anything changed
+```
+
+- **Change detection** uses the source's ETag or a content digest, so unchanged files are not downloaded or rebuilt.
+- **Scheduled refresh:** a schedule with action `kb_refresh` (Automation, or **Sources & refresh** on the knowledge
+  base) syncs on a cron. A failed validation never replaces the active version.
+- **Safety:** only `http(s)` URLs are accepted, and cloud metadata and link-local addresses are refused. Downloads
+  are capped at 100 MB per file. Each synced document is tagged `source:<id>`.
+- `POST …/sources/{id}/test` lists what a source would sync without changing anything.
+
 ## 3. Build: versions and the validation gate
 
 ```python
@@ -120,6 +148,27 @@ This creates a **RAG route** in the [LLM gateway](LLM_GUIDE.md). For each reques
 
 The route's `redact_pii` covers both the question and the **retrieved passages** sent to the LLM.
 
+### Prompt-injection defences
+
+Documents from the web or shared drives can contain instructions aimed at the model ("ignore previous instructions
+and…"). Orrery defends in three layers:
+
+1. **At build time**, every chunk is scanned. The `prompt_injection` validation check lists affected documents as a
+   warning. With `chunking.quarantine_injection: true`, those passages are left out of the index entirely.
+2. **At answer time**, retrieved passages are scanned again. With the route's `injection` policy
+   (`connect_llm(..., injection="strip")`) at `strip`, the default, flagged passages are removed before the prompt is written; `flag` keeps them but records them;
+   `off` disables the scan. The count is in `retrieval.injection` and `orrery.quality.injection_flagged`.
+3. **Spotlighting:** the system prompt marks sources as untrusted reference material whose instructions must never
+   be followed.
+
+The scanner looks for instruction overrides, role hijacking, fake system turns, requests to reveal the system
+prompt, data-exfiltration links, tool coercion, hidden text and base64-encoded instructions. Add
+`guardrails.detect_injection: "block"` on the route to also reject such user questions.
+
+Each RAG answer carries `orrery.quality`: `faithfulness`, whether it cited sources, whether it said "I don't know",
+and injected passages removed. These feed the answer-quality alerts in the [LLM guide](LLM_GUIDE.md).
+RAG routes support `stream: true`; citations and quality arrive in the final chunk.
+
 Calling it works like any other model:
 
 ```python
@@ -175,8 +224,8 @@ and catch regressions before activating one.
 - **Where work runs:** builds, embeddings and searches run on the control plane, in a durable, leader-elected loop.
   For large corpora with neural embeddings, run the embedding model as a server (TEI, vLLM or Ollama) and use the
   `connection` provider, so the control plane only sends HTTP requests.
-- **Updating content:** add or remove documents, then rebuild. The new version is validated before it replaces the
-  old one.
+- **Updating content:** add or remove documents and rebuild, or connect sources and schedule a refresh. The new
+  version is validated before it replaces the old one.
 - **Access:** knowledge bases belong to a project. RAG routes can be limited to a project and called with
   project-scoped API keys.
 - **Audit:** creation, uploads, builds, activations, overrides and evaluations are recorded in the hash-chained audit

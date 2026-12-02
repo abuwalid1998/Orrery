@@ -1,5 +1,5 @@
 // Knowledge bases (RAG): documents → versioned builds with a validation gate → search → evaluate → connect an LLM.
-import { AlertTriangle, BookOpen, CheckCircle2, FileText, Hammer, Library, MessageSquare, Plus, Search as SearchIcon, Send, Trash2, Upload, XCircle } from "lucide-react";
+import { AlertTriangle, BookOpen, CalendarClock, CheckCircle2, FileText, Globe, Hammer, Library, MessageSquare, Plus, RefreshCw, Search as SearchIcon, Send, Trash2, Upload, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -97,7 +97,7 @@ function CreateKB({ onClose, onDone }: { onClose: () => void; onDone: (kb: any) 
   );
 }
 
-const TABS = ["Documents", "Versions & validation", "Search", "Evaluate", "Assistant"];
+const TABS = ["Documents", "Sources & refresh", "Versions & validation", "Search", "Evaluate", "Assistant"];
 
 export function KnowledgeBaseDetail() {
   const { id } = useParams();
@@ -107,7 +107,7 @@ export function KnowledgeBaseDetail() {
   const nav = useNavigate();
   if (!kb) return null;
   const building = kb.latest_version && ["queued", "building"].includes(kb.latest_version.status);
-  const build = async () => { try { await api.post(`knowledge-bases/${id}/build`); toast("Build started"); setTab(TABS[1]); reload(); } catch (e: any) { toast(e.message, "err"); } };
+  const build = async () => { try { await api.post(`knowledge-bases/${id}/build`); toast("Build started"); setTab(TABS[2]); reload(); } catch (e: any) { toast(e.message, "err"); } };
   return (
     <>
       <PageHead crumbs={<><Link to="/knowledge">Knowledge Bases</Link> / {kb.name}</>} title={<>{kb.name} {kb.active ? <Badge tone={VTONE[kb.active.validation_status]} pulse={false}>{`v${kb.active.version} active`}</Badge> : <Badge pulse={false}>not built</Badge>}</>}
@@ -124,10 +124,11 @@ export function KnowledgeBaseDetail() {
       </div>
       <Tabs tabs={TABS} active={tab} onChange={setTab} />
       {tab === TABS[0] && <Documents kb={kb} onChange={reload} />}
-      {tab === TABS[1] && <Versions kb={kb} onChange={reload} />}
-      {tab === TABS[2] && <SearchTab kb={kb} />}
-      {tab === TABS[3] && <Evaluate kb={kb} />}
-      {tab === TABS[4] && <Assistant kb={kb} onChange={reload} />}
+      {tab === TABS[1] && <Sources kb={kb} onRefresh={() => { setTab(TABS[2]); reload(); }} />}
+      {tab === TABS[2] && <Versions kb={kb} onChange={reload} />}
+      {tab === TABS[3] && <SearchTab kb={kb} />}
+      {tab === TABS[4] && <Evaluate kb={kb} />}
+      {tab === TABS[5] && <Assistant kb={kb} onChange={reload} />}
     </>
   );
 }
@@ -183,6 +184,115 @@ function Documents({ kb, onChange }: { kb: any; onChange: () => void }) {
   );
 }
 
+const FIELD_HELP: Record<string, [string, string]> = {
+  urls: ["Page or file URLs", "one per line — HTML, PDF, DOCX, Markdown, text"],
+  url: ["Sitemap URL", "https://example.com/sitemap.xml (sitemap indexes are followed; other hosts are skipped)"],
+  include: ["Include paths (regex)", "e.g. /policies/ — only matching URLs are synced"],
+  max_pages: ["Max pages", "default 500"],
+  bucket: ["Bucket", ""], prefix: ["Prefix", "e.g. kb/"], endpoint_url: ["Endpoint URL", "MinIO / S3-compatible only"],
+  region: ["Region", "e.g. us-east-1"], access_key_id: ["Access key id", ""],
+  tenant_id: ["Tenant (directory) id", "Entra ID tenant"], client_id: ["App (client) id", "app registration with Sites.Read.All (application)"],
+  site: ["Site", "contoso.sharepoint.com:/sites/Policies"], drive: ["Document library", "default: Documents"], folder: ["Folder", "optional, synced recursively"],
+};
+
+function Sources({ kb, onRefresh }: { kb: any; onRefresh: () => void }) {
+  const { project, toast } = useApp();
+  const [types] = useFetch<any[]>("knowledge-source-types");
+  const [sources, , reload] = useFetch<any[]>(`knowledge-bases/${kb.id}/sources`, 4000);
+  const [schedules, , reloadSch] = useFetch<any[]>(project ? `schedules?project_id=${project.id}` : null);
+  const [open, setOpen] = useState(false);
+  const [tests, setTests] = useState<Record<string, any>>({});
+  const [cron, setCron] = useState("0 2 * * *");
+  const mine = (schedules || []).filter((x) => x.action === "kb_refresh" && x.target_id === kb.id);
+  const refresh = async (source_ids?: string[]) => {
+    try { await api.post(`knowledge-bases/${kb.id}/refresh`, { source_ids: source_ids || null, build: true }); toast("Sync started — a new version is built if anything changed"); reload(); setTimeout(onRefresh, 1500); }
+    catch (e: any) { toast(e.message, "err"); }
+  };
+  const test = async (sid: string) => {
+    setTests((t) => ({ ...t, [sid]: { running: true } }));
+    const r = await api.post(`knowledge-bases/${kb.id}/sources/${sid}/test`).catch((e) => ({ ok: false, error: e.message }));
+    setTests((t) => ({ ...t, [sid]: r }));
+  };
+  const schedule = async () => {
+    try {
+      await api.post("schedules", { project_id: project.id, name: `refresh ${kb.name}`, action: "kb_refresh", target_id: kb.id, trigger: { type: "cron", cron } });
+      toast("Refresh scheduled"); reloadSch();
+    } catch (e: any) { toast(e.message, "err"); }
+  };
+  return (
+    <div className="grid g-main">
+      <Card pad={false} title="Connected sources" sub="Documents are pulled from these sources and kept in sync: new files are added, changed files replaced, deleted files removed. Every change produces a new version that must pass validation."
+        actions={<><Button icon={<RefreshCw />} disabled={!sources?.length} onClick={() => refresh()}>Sync all now</Button><Button kind="primary" icon={<Plus />} onClick={() => setOpen(true)}>Add source</Button></>}>
+        {!sources?.length ? <Empty title="No sources yet" icon={<Globe />}>Connect web pages, a sitemap, a SharePoint document library or an S3 bucket instead of uploading files by hand.</Empty> :
+          <div className="table-wrap"><table className="table"><thead><tr><th>Source</th><th>Type</th><th>Last sync</th><th>Result</th><th /></tr></thead>
+            <tbody>{sources.map((x) => {
+              const r = x.last_result || {};
+              const t = tests[x.id];
+              return (
+                <tr key={x.id}>
+                  <td><b>{x.name}</b><div className="tiny muted mono">{fmt.short(x.config.url || x.config.site || x.config.bucket || (x.config.urls || []).join(", "), 60)}{x.config.folder ? ` / ${x.config.folder}` : ""}{x.config.prefix ? `/${x.config.prefix}` : ""}</div></td>
+                  <td><span className="chip">{x.type}</span></td>
+                  <td className="tiny">{x.last_sync_at ? fmt.ago(x.last_sync_at) : "never"} {x.last_status && <Badge tone={x.last_status === "ok" ? "green" : x.last_status === "partial" ? "amber" : "red"} pulse={false}>{x.last_status}</Badge>}</td>
+                  <td className="tiny">{x.last_result ? <>+{r.added ?? 0} added · {r.updated ?? 0} updated · {r.removed ?? 0} removed · {r.unchanged ?? 0} unchanged{r.failed ? <span style={{ color: "var(--red)" }}> · {r.failed} failed</span> : null}{r.error && <div style={{ color: "var(--red)" }}>{fmt.short(r.error, 90)}</div>}</> : "—"}
+                    {t && !t.running && <div style={{ color: t.ok ? "var(--green)" : "var(--red)" }}>{t.ok ? `✓ ${t.items} items reachable${t.sample?.length ? `: ${t.sample.slice(0, 3).join(", ")}…` : ""}` : `✕ ${t.error}`}</div>}</td>
+                  <td className="right"><div className="row" style={{ justifyContent: "flex-end" }}>
+                    <Button size="sm" disabled={t?.running} onClick={() => test(x.id)}>{t?.running ? "testing…" : "Test"}</Button>
+                    <Button size="sm" icon={<RefreshCw />} onClick={() => refresh([x.id])}>Sync</Button>
+                    <Button size="sm" kind="ghost" icon={<Trash2 />} onClick={async () => { if (confirm(`Remove source ${x.name}? Documents already synced stay.`)) { await api.del(`knowledge-bases/${kb.id}/sources/${x.id}`); reload(); } }} />
+                  </div></td>
+                </tr>);
+            })}</tbody></table></div>}
+      </Card>
+      <Card title={<span className="row"><CalendarClock size={16} /> Scheduled refresh</span>} sub="Sync on a schedule. A version is built only when something changed, and only activated if it passes validation.">
+        <div className="stack small">
+          {mine.map((x) => <div key={x.id} className="row"><span className="chip mono" style={{ whiteSpace: "nowrap" }}>{x.trigger?.cron}</span> {x.name} {!x.enabled && <Badge tone="amber" pulse={false}>paused</Badge>}<span className="tiny muted">{x.next_run_at ? `next run ${new Date(x.next_run_at).toLocaleString()}` : ""}</span></div>)}
+          <Field label="Cron (UTC)" hint="0 2 * * * = every night at 02:00"><input className="input mono" value={cron} onChange={(e) => setCron(e.target.value)} /></Field>
+          <Button kind="primary" disabled={!sources?.length || !project} onClick={schedule}>Add schedule</Button>
+        </div>
+      </Card>
+      {open && <AddSource kb={kb} types={types || []} onClose={() => setOpen(false)} onDone={() => { setOpen(false); reload(); }} />}
+    </div>
+  );
+}
+
+function AddSource({ kb, types, onClose, onDone }: { kb: any; types: any[]; onClose: () => void; onDone: () => void }) {
+  const { project, toast } = useApp();
+  const [type, setType] = useState("urls");
+  const [name, setName] = useState("");
+  const [cfg, setCfg] = useState<Record<string, string>>({});
+  const [secret, setSecret] = useState("");
+  const info = types.find((t) => t.name === type);
+  const save = async () => {
+    try {
+      const config: any = {};
+      for (const k of info.config) {
+        const v = (cfg[k] || "").trim();
+        if (!v) continue;
+        config[k] = k === "urls" ? v.split(/\s+/).filter(Boolean) : k === "max_pages" ? Number(v) : v;
+      }
+      let secret_ref = null;
+      if (secret) secret_ref = (await api.put("secrets", { name: `kb-${kb.name}-${name}`.replace(/[^\w.-]/g, "-"), value: secret, project_id: project.id })).ref;
+      await api.post(`knowledge-bases/${kb.id}/sources`, { type, name, config, secret_ref });
+      toast(`Source ${name} added — press Sync to pull documents`); onDone();
+    } catch (e: any) { toast(e.message, "err"); }
+  };
+  return (
+    <Modal title="Add a knowledge source" onClose={onClose}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" disabled={!name || (info?.secret && !secret && type === "sharepoint")} onClick={save}>Add source</Button></>}>
+      <div className="grid g2">{types.map((t) => (
+        <button key={t.name} className={`choice ${type === t.name ? "on" : ""}`} onClick={() => { setType(t.name); setCfg({}); }}><b>{t.title}</b><span className="tiny muted mono">{t.name}</span></button>))}</div>
+      <Field label="Name"><input className="input" value={name} placeholder="e.g. public policies site" onChange={(e) => setName(e.target.value)} /></Field>
+      {info?.config.map((k: string) => {
+        const [label, hint] = FIELD_HELP[k] || [k, ""];
+        return <Field key={k} label={label} hint={hint}>{k === "urls"
+          ? <textarea rows={4} className="mono" value={cfg[k] || ""} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} />
+          : <input className="input mono" value={cfg[k] || ""} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} />}</Field>;
+      })}
+      {info?.secret && <Field label={info.secret[0].toUpperCase() + info.secret.slice(1)} hint="stored encrypted in the secret vault"><input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>}
+    </Modal>
+  );
+}
+
 function Versions({ kb, onChange }: { kb: any; onChange: () => void }) {
   const { toast } = useApp();
   const [versions, , reload] = useFetch<any[]>(`knowledge-bases/${kb.id}/versions`, 2500);
@@ -218,7 +328,8 @@ function Versions({ kb, onChange }: { kb: any; onChange: () => void }) {
         {v?.stats?.chunks !== undefined && <Card title="Statistics"><KV items={[
           ["Documents", `${v.stats.documents_indexed}/${v.stats.documents} indexed`], ["Chunks", v.stats.chunks], ["Dimensions", v.stats.dims],
           ["Chunk size (p5/p50/p95)", `${v.stats.chunk_chars?.p5 ?? "—"} / ${v.stats.chunk_chars?.p50 ?? "—"} / ${v.stats.chunk_chars?.p95 ?? "—"}`],
-          ["Duplicates", v.stats.duplicate_chunks], ["Redactions", v.stats.redactions], ["Vectors in store", v.stats.store_count],
+          ["Duplicates", v.stats.duplicate_chunks], ["Redactions", v.stats.redactions],
+          ["Prompt-injection passages", v.stats.injection ? `${v.stats.injection.flagged}${v.stats.injection.quarantined ? " (quarantined)" : " (stripped at answer time)"}` : "—"], ["Vectors in store", v.stats.store_count],
           ["Build time", `${v.stats.duration_s}s`], ["Digest", <span className="mono tiny">{fmt.digest(v.digest)}</span>],
           ["Embedding", <span className="tiny">{v.config?.embedding?.provider} {v.config?.embedding?.model || v.config?.embedding?.connection || ""}</span>],
         ]} /></Card>}

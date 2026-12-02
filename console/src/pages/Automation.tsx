@@ -9,6 +9,7 @@ const ACTIONS: Record<string, string> = {
   pipeline: "Run a preprocessing pipeline",
   ingest: "Ingest from a data source",
   scenario: "Run a scenario suite against a deployment",
+  kb_refresh: "Refresh a knowledge base from its sources",
 };
 
 function describeTrigger(t: any) {
@@ -82,14 +83,16 @@ function NewSchedule({ onClose }: { onClose: () => void }) {
   const [pipes] = useFetch<any[]>(action === "pipeline" ? `pipelines?project_id=${pid}` : null);
   const [sources] = useFetch<any[]>(action === "ingest" ? `data-sources?project_id=${pid}` : null);
   const [suites] = useFetch<any[]>(action === "scenario" ? `scenario-suites?project_id=${pid}` : null);
+  const [kbs] = useFetch<any[]>(action === "kb_refresh" ? `knowledge-bases?project_id=${pid}` : null);
   const [deps] = useFetch<any[]>(`deployments?project_id=${pid}`);
   const [rules] = useFetch<any[]>(`alert-rules?project_id=${pid}`);
   const targets: { id: string; label: string }[] =
     action === "retrain" ? (runs || []).filter((r) => r.status === "succeeded").map((r) => ({ id: r.id, label: `${r.name || r.template} · ${fmt.ago(r.created_at)}${r.register_as ? ` → ${r.register_as}` : ""}` })) :
     action === "pipeline" ? (pipes || []).map((p) => ({ id: p.id, label: `${p.name} v${p.version}` })) :
     action === "ingest" ? (sources || []).map((s) => ({ id: s.id, label: `${s.name} (${s.connector_type})` })) :
+    action === "kb_refresh" ? (kbs || []).map((k) => ({ id: k.id, label: k.name })) :
     (suites || []).map((s) => ({ id: s.id, label: `${s.name} v${s.version}` }));
-  useEffect(() => { setTarget(targets[0]?.id || ""); }, [action, runs, pipes, sources, suites]);
+  useEffect(() => { setTarget(targets[0]?.id || ""); }, [action, runs, pipes, sources, suites, kbs]);
   useEffect(() => {
     if (triggerType !== "cron") return;
     const t = setTimeout(() => api.get(`cron/preview?expr=${encodeURIComponent(cron)}&count=3`).then(setPreview).catch((e) => setPreview({ error: e.message })), 300);

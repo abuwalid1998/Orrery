@@ -105,6 +105,10 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 
 <table>
   <tr>
+    <td width="50%"><img src="docs/assets/llm-playground-stream.png" alt="Streaming playground with feedback"/><br/><sub><b>Production LLMs (v0.7):</b> token streaming, cited RAG answers with a faithfulness score, and thumbs up/down feedback that feeds quality alerts.</sub></td>
+    <td width="50%"><img src="docs/assets/kb-sources.png" alt="Knowledge-base sources"/><br/><sub><b>Knowledge sources (v0.7):</b> sync from SharePoint, S3, sitemaps and web pages on a schedule; every change is rebuilt and validated.</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/assets/approval.png" alt="Four-eyes approval"/><br/><sub><b>Four-eyes approvals (v0.6):</b> a gate override waits for a second person; the approver sees exactly what will run.</sub></td>
     <td width="50%"><img src="docs/assets/members-roles.png" alt="Members and roles"/><br/><sub><b>Roles & policy (v0.6):</b> project roles, including ones granted by SSO groups, and the approval policy.</sub></td>
   </tr>
@@ -158,8 +162,8 @@ print(app.predict("churn", {"tenure": 14, "plan": "pro", "monthly_spend": 42.5})
 | **Pipelines** | DAG preprocessing/feature engineering as code: 20 reusable ops (impute, encode, scale, split, join…), versioned, executed on agents, step-level status & logs |
 | **Model building** | **Model Builder** wizard · learning types (supervised / unsupervised / generative) · **algorithm advisor** (problem inference, ranked algorithms with reasons, imbalance & contamination handling) · typed, range-checked parameters · **auto-tuning** (cross-validated random/grid search, auto-k for clustering) · multi-candidate runs |
 | **Training** | Classification & regression (LR, RF, HistGB, ExtraTrees, MLP, Ridge, kNN, XGBoost, LightGBM, PyTorch) · **clustering** (k-means, GMM, BIRCH) · **anomaly detection** (Isolation Forest, LOF, One-class SVM) · **PCA** · **LLM fine-tuning (LoRA / QLoRA / full)** · or **your own `train.py`** · isolated workers · live logs & curves · cancel/retry/retrain |
-| **RAG** | Knowledge bases from PDF/DOCX/HTML/Markdown/CSV/JSON or dataset columns · recursive/markdown/fixed chunking with sections & page numbers · built-in, Hugging Face or API embeddings · **built-in, Qdrant, pgvector** stores · versioned builds with a **validation gate** · vector, BM25 & hybrid search · RAG routes with citations & PII redaction of retrieved text · **evaluation**: hit rate, MRR, answer accuracy, faithfulness, citations, unanswerable handling, LLM judge, gates |
-| **LLMs** | **OpenAI-compatible gateway** (`/llm/v1`) for OpenAI, Azure OpenAI, Anthropic (official SDK, refusal fallback), vLLM/Ollama/TGI and fine-tuned deployments · PII redaction, blocked terms, enforced system prompts · per-key rate limits · fallback routes · token, cost & latency analytics · playground · copy-paste snippets |
+| **RAG** | Knowledge bases from PDF/DOCX/HTML/Markdown/CSV/JSON or dataset columns · recursive/markdown/fixed chunking with sections & page numbers · built-in, Hugging Face or API embeddings · **built-in, Qdrant, pgvector** stores · versioned builds with a **validation gate** · vector, BM25 & hybrid search · RAG routes with citations & PII redaction of retrieved text · **sources synced from SharePoint, S3, sitemaps & web pages** on a schedule · **prompt-injection** scanning, quarantine & stripping · **evaluation**: hit rate, MRR, answer accuracy, faithfulness, citations, unanswerable handling, LLM judge, gates |
+| **LLMs** | **OpenAI-compatible gateway** (`/llm/v1`) for OpenAI, Azure OpenAI, Anthropic (official SDK, refusal fallback), vLLM/Ollama/TGI and fine-tuned deployments · PII redaction, blocked terms, enforced system prompts · per-key rate limits · fallback routes · **token streaming & tool calling** for every provider · **user feedback & answer-quality alerts** (thumbs-down rate, faithfulness, injection rate, time to first token) · token, cost & latency analytics · playground · copy-paste snippets |
 | **Experiments** | Side-by-side comparison with data digest, code digest, params, seed and library versions |
 | **Registry** | Families + immutable versions · stages (candidate → validated → staging → production → archived/deprecated) · aliases (`champion`) · signatures · lineage · package download |
 | **Evaluation** | Task-aware metrics with definitions: classification, regression, clustering (silhouette, DB, CH, ARI/NMI), anomaly (precision/recall/ROC-AUC vs. labels), PCA, LLM (perplexity, exact match, token F1, sample answers) · **quality gates**, absolute or relative to production, fail-closed |
@@ -243,7 +247,8 @@ hash-chained audit with secret redaction. Report vulnerabilities via [SECURITY.m
 - [x] Model cards, printable/PDF reports, backups, schema upgrades, API key expiry *(v0.2)*
 - [x] Model Builder & algorithm advisor, unsupervised learning, auto-tuning, LLM LoRA/QLoRA fine-tuning, OpenAI-compatible LLM gateway, deployment preflight & isolated environments *(v0.4)*
 - [x] RAG: versioned knowledge bases, built-in/Qdrant/pgvector stores, validation gate, hybrid search, cited answers, evaluation *(v0.5)*
-- [ ] Token-level LLM streaming & tool calling through the gateway · vLLM serving adapter · TensorFlow adapter · gRPC & event-driven inference
+- [x] Token streaming & tool calling through the gateway, prompt-injection defences, feedback & answer-quality alerts, scheduled knowledge-base sync from SharePoint/S3/web *(v0.7)*
+- [ ] vLLM serving adapter · TensorFlow adapter · gRPC & event-driven inference
 - [ ] OpenTelemetry tracing · fairness / segment metrics in evaluations
 - [ ] Temporal/Argo orchestration adapter
 - [x] **Phase 4 (core):** OpenID Connect SSO, platform & project roles, four-eyes approval workflows *(v0.6)*

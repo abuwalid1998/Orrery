@@ -2,6 +2,50 @@
 
 All notable changes to Orrery. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] — "Beacon" — 2026-12-02
+
+### Added
+- **Token streaming** through the LLM gateway for every provider. See [LLM_GUIDE.md](docs/LLM_GUIDE.md).
+  - OpenAI, Azure OpenAI and OpenAI-compatible servers are relayed chunk by chunk. Claude streams through the
+    official SDK, with refusal fallback still on. Fine-tuned deployments stream from the model runtime.
+  - RAG routes stream too, with citations and quality scores in the final chunk.
+  - The final chunk carries usage, cost and time to first token. A fallback route is used only before the first
+    token is sent.
+  - Servers that ignore `stream: true` and answer with one JSON completion are converted into chunks.
+- **Tool calling**: OpenAI-format `tools` / `tool_choice` / `tool_calls` pass through to OpenAI-style providers and
+  are converted for Claude in both directions, including tool results in the history and streamed tool-call arguments.
+- **Prompt-injection defences** for RAG:
+  - Chunks are scanned at build time. A new `prompt_injection` validation check names the affected documents, and
+    `chunking.quarantine_injection` keeps those passages out of the index.
+  - Retrieved passages are scanned again at answer time: `injection: strip` (the default), `flag` or `off` per route.
+  - Sources are spotlighted as untrusted in the system prompt.
+  - `guardrails.detect_injection: "block"` rejects injection attempts in user messages on any route.
+- **Feedback and answer quality**:
+  - `POST /llm/v1/feedback` records thumbs up/down or a 1–5 rating on an answer.
+  - Each RAG answer is scored for faithfulness, citations, "don't know" and injected passages.
+  - Usage per route adds satisfaction, faithfulness, "don't know" rate, injection rate and time to first token.
+- **LLM alert rules** on a route: `llm_thumbs_down_rate`, `llm_faithfulness`, `llm_unknown_rate`,
+  `llm_injection_rate`, `llm_error_rate`, `llm_p95_latency_ms`, `llm_ttft_p95_ms` and `llm_cost_usd`.
+- **Knowledge-base sources** with automatic refresh. See [RAG_GUIDE.md](docs/RAG_GUIDE.md).
+  - Source types: web pages and files, website sitemaps, SharePoint document libraries (Microsoft Graph, client
+    credentials) and S3 / MinIO buckets.
+  - Each sync adds, updates and removes documents using ETags or content digests. A new version is built only when
+    something changed, and it goes through the validation gate.
+  - Sync on demand, or on a schedule with the new `kb_refresh` automation action.
+  - Only `http(s)` URLs are accepted; cloud metadata and link-local addresses are refused.
+- **Console**:
+  - Playground: streaming with a stop button, thumbs up/down, and citations with quality scores.
+  - Usage: quality columns, a feedback column, and answer-quality alert rules.
+  - Knowledge bases: a **Sources & refresh** tab with test, sync and schedule.
+  - Routes: a prompt-injection blocking option.
+  - Automation: the knowledge-base refresh action.
+- **SDK**: `chat_stream()`, `llm_feedback()`, `add_knowledge_source()` and `refresh_knowledge_base()`.
+
+### Changed
+- Loading the embedding model for a build or a search no longer happens inside a database transaction.
+- Request log entries gain `quality`, `ttft_ms`, `streamed` and feedback fields, added on upgrade.
+- Optional dependency for S3 sources: `orrery[s3]` (boto3).
+
 ## [0.6.0] — "Guardian" — 2026-12-01
 
 ### Added

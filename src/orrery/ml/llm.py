@@ -478,6 +478,51 @@ class TransformersPredictor:
                             top_p=self.gen.get("top_p", 0.95) if top_p is None else top_p, stop=stop,
                             device=self.dev["device"], add_special_tokens=self.fmt.mode == "plain")
 
+    def chat_stream(self, messages: list[dict[str, Any]], *, max_tokens: int | None = None, temperature: float | None = None,
+                    top_p: float | None = None, stop: list[str] | None = None):
+        """Yield text pieces as they are generated; the last item is a dict with finish_reason and token counts."""
+        import torch
+        from transformers import TextIteratorStreamer
+
+        msgs = [{"role": m.get("role", "user"), "content": _content_text(m.get("content", ""))} for m in messages]
+        prompt = self.fmt.prompt(msgs)
+        enc = self.tok(prompt, return_tensors="pt", add_special_tokens=self.fmt.mode == "plain")
+        enc = {k: v.to(self.dev["device"]) for k, v in enc.items()}
+        limit = int(max_tokens or self.gen.get("max_new_tokens", 256))
+        temp = self.gen.get("temperature", 0.7) if temperature is None else temperature
+        kw: dict[str, Any] = {"max_new_tokens": limit, "pad_token_id": self.tok.pad_token_id}
+        if self.tok.eos_token_id is not None:
+            kw["eos_token_id"] = self.tok.eos_token_id
+        if temp and temp > 0:
+            kw.update(do_sample=True, temperature=float(temp), top_p=float(self.gen.get("top_p", 0.95) if top_p is None else top_p))
+        streamer = TextIteratorStreamer(self.tok, skip_prompt=True, skip_special_tokens=True)
+        result: dict[str, Any] = {}
+
+        def run():
+            with self.lock, torch.no_grad():
+                out = self.model.generate(**enc, **kw, streamer=streamer)
+                result["new_tokens"] = int(out.shape[1] - enc["input_ids"].shape[1])
+
+        th = threading.Thread(target=run, daemon=True)
+        th.start()
+        text = ""
+        stopped = False
+        for piece in streamer:
+            if stopped or not piece:
+                continue
+            nxt = text + piece
+            hit = next((s for s in (stop or []) if s and s in nxt), None)
+            if hit:
+                piece = nxt.split(hit, 1)[0][len(text):]
+                stopped = True
+            text += piece
+            if piece:
+                yield piece
+        th.join()
+        n = result.get("new_tokens", 0)
+        yield {"finish_reason": "stop" if stopped or n < limit else "length", "prompt_tokens": int(enc["input_ids"].shape[1]),
+               "completion_tokens": n}
+
     def predict(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out = []
         for r in records:

@@ -45,7 +45,7 @@ from ..models import (
 from .notify import notify
 
 log = logging.getLogger("orrery.automation")
-ACTIONS = ("pipeline", "retrain", "ingest", "scenario")
+ACTIONS = ("pipeline", "retrain", "ingest", "scenario", "kb_refresh")
 SEVERITY_ORDER = {"info": 0, "warning": 1, "critical": 2}
 
 
@@ -64,7 +64,10 @@ def validate_schedule(db: Session, project_id: str, action: str, target_id: str,
                       trigger: dict[str, Any]) -> None:
     if action not in ACTIONS:
         raise AutomationError(f"action must be one of {ACTIONS}")
-    model = {"pipeline": Pipeline, "retrain": TrainingRun, "ingest": DataSource, "scenario": ScenarioSuite}[action]
+    from ..models import KnowledgeBase
+
+    model = {"pipeline": Pipeline, "retrain": TrainingRun, "ingest": DataSource, "scenario": ScenarioSuite,
+             "kb_refresh": KnowledgeBase}[action]
     target = db.get(model, target_id)
     if target is None or getattr(target, "project_id", None) != project_id:
         raise AutomationError(f"{action} target {target_id} not found in this project")
@@ -158,6 +161,12 @@ def execute(db: Session, sch: Schedule, reason: str, actor: audit.Actor | None =
                 notify(db, sch.project_id, "automation.ingest_failed_validation",
                        f"Scheduled ingest '{sch.name}' produced a dataset that FAILED validation",
                        f"{ds.name} v{ds.version}: {vr.report['summary']}", severity="warning", link=f"/data/{ds.id}")
+        elif sch.action == "kb_refresh":
+            from .kb_sources import refresh_async
+
+            # downloads happen in the background, never inside the scheduler's transaction
+            refresh_async(sch.target_id, build=p.get("build", True), actor_name=f"schedule:{sch.name}")
+            run.detail = {"knowledge_base_id": sch.target_id, "queued": True}
         elif sch.action == "scenario":
             suite = db.get(ScenarioSuite, sch.target_id)
             dep = db.get(Deployment, p["deployment_id"])

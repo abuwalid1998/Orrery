@@ -40,3 +40,49 @@ export const api = {
 
 export const qs = (o: Record<string, any>) =>
   "?" + Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+
+// Token streaming from the OpenAI-compatible gateway (Server-Sent Events). Calls onDelta for each text piece and
+// returns the final summary chunk ({usage, orrery: {...}}) plus any streamed tool calls.
+export async function streamChat(body: any, onDelta: (text: string) => void, signal?: AbortSignal) {
+  const res = await fetch("/llm/v1/chat/completions", {
+    method: "POST", credentials: "same-origin", signal,
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, stream: true }),
+  });
+  if (!res.ok || !res.body) {
+    let e: any = {};
+    try { e = (await res.json()).error || {}; } catch { /* not JSON */ }
+    throw new ApiError(res.status, e.code || "http_error", e.message || `HTTP ${res.status}`);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "", final: any = null, finish: string | null = null;
+  const toolCalls: any[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") continue;
+        let ev: any;
+        try { ev = JSON.parse(data); } catch { continue; }
+        if (ev.error) throw new ApiError(502, ev.error.code || "stream_error", ev.error.message || "stream failed");
+        for (const c of ev.choices || []) {
+          if (c.delta?.content) onDelta(c.delta.content);
+          for (const tc of c.delta?.tool_calls || []) {
+            const t = (toolCalls[tc.index ?? 0] ||= { id: tc.id, function: { name: "", arguments: "" } });
+            if (tc.function?.name) t.function.name = tc.function.name;
+            if (tc.function?.arguments) t.function.arguments += tc.function.arguments;
+          }
+          if (c.finish_reason) finish = c.finish_reason;
+        }
+        if (ev.orrery) final = ev;
+      }
+    }
+  }
+  return { final, finish, toolCalls };
+}

@@ -23,12 +23,12 @@ router = APIRouter(tags=["automation"])
 class ScheduleIn(BaseModel):
     project_id: str
     name: str = Field(min_length=1, max_length=200)
-    action: str = Field(pattern="^(pipeline|retrain|ingest|scenario)$")
+    action: str = Field(pattern="^(pipeline|retrain|ingest|scenario|kb_refresh)$")
     target_id: str
     params: dict[str, Any] = Field(default_factory=dict, description=(
         "retrain: dataset ('latest'|'same'), dataset_id, params, gates, eval_dataset_id, eval_split, deploy_to, "
         "strategy ('canary'|'rolling'), canary_weight, analysis, allow_warnings · scenario: deployment_id · "
-        "ingest: dataset_name, target_column · pipeline: latest_version, environment_id"))
+        "ingest: dataset_name, target_column · pipeline: latest_version, environment_id · kb_refresh: source_ids, build"))
     trigger: dict[str, Any] = Field(examples=[{"type": "cron", "cron": "0 2 * * 1"},
                                               {"type": "alert", "rule_id": "arl_…", "min_interval_s": 86400}])
     enabled: bool = True

@@ -14,6 +14,8 @@ All other destinations (Slack, webhooks, S3, HTTP data sources) keep honouring t
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse
@@ -56,6 +58,13 @@ _proxied = httpx.Client(timeout=30, limits=_LIMITS)
 def request(method: str, url: str, **kwargs: Any) -> httpx.Response:
     """Pooled request that is sent direct for local/private hosts and via the proxy otherwise."""
     return (_direct if is_local_url(url) else _proxied).request(method, url, **kwargs)
+
+
+@contextmanager
+def stream(method: str, url: str, **kwargs: Any) -> Iterator[httpx.Response]:
+    """Streaming request (server-sent events, large downloads) with the same proxy rules as ``request``."""
+    with (_direct if is_local_url(url) else _proxied).stream(method, url, **kwargs) as r:
+        yield r
 
 
 def get(url: str, **kwargs: Any) -> httpx.Response:

@@ -45,6 +45,46 @@ METRICS = {
     "cpu_percent": "Runtime CPU utilisation (sum across replicas)",
     "memory_mb": "Runtime resident memory (sum across replicas)",
 }
+LLM_METRICS = {
+    "llm_error_rate": "Share of LLM gateway requests that failed",
+    "llm_p95_latency_ms": "95th percentile end-to-end latency of the route",
+    "llm_ttft_p95_ms": "95th percentile time to first token (streaming)",
+    "llm_thumbs_down_rate": "Share of rated answers that users rated down",
+    "llm_faithfulness": "Mean share of answer sentences supported by the retrieved sources (RAG routes)",
+    "llm_unknown_rate": "Share of RAG answers that said the sources do not cover the question",
+    "llm_injection_rate": "Share of RAG requests where retrieved passages looked like prompt injection",
+    "llm_cost_usd": "Total spend of the route in the window (USD)",
+}
+
+
+def llm_metric(db: Session, route: str, metric: str, window_s: int) -> tuple[float | None, int]:
+    from ..models import LLMRequestLog
+
+    since = utcnow() - timedelta(seconds=window_s)
+    rows = list(db.execute(select(LLMRequestLog).where(LLMRequestLog.connection_name == route,
+                                                       LLMRequestLog.ts >= since)).scalars())
+    if metric == "llm_error_rate":
+        return (sum(r.status >= 500 or r.status in (408, 429) for r in rows) / len(rows) if rows else None), len(rows)
+    ok = [r for r in rows if r.status < 400]
+    if metric == "llm_p95_latency_ms":
+        return _pct([r.latency_ms for r in ok], 95), len(ok)
+    if metric == "llm_ttft_p95_ms":
+        vals = [r.ttft_ms for r in ok if r.ttft_ms is not None]
+        return _pct(vals, 95), len(vals)
+    if metric == "llm_thumbs_down_rate":
+        rated = [r.feedback_score for r in rows if r.feedback_score is not None]
+        return (sum(s < 0 for s in rated) / len(rated) if rated else None), len(rated)
+    q = [r.quality for r in ok if r.quality]
+    if metric == "llm_faithfulness":
+        vals = [x["faithfulness"] for x in q if x.get("faithfulness") is not None]
+        return (sum(vals) / len(vals) if vals else None), len(vals)
+    if metric == "llm_unknown_rate":
+        return (sum(bool(x.get("said_unknown")) for x in q) / len(q) if q else None), len(q)
+    if metric == "llm_injection_rate":
+        return (sum(bool(x.get("injection_flagged")) for x in q) / len(q) if q else None), len(q)
+    if metric == "llm_cost_usd":
+        return (sum(r.cost_usd or 0 for r in rows) if rows else None), len(rows)
+    raise ValueError(f"unknown LLM metric {metric}")
 
 
 def _pct(values: list[float], q: float) -> float | None:
@@ -342,6 +382,21 @@ def resolve_alerts(db: Session, dedup_key: str) -> None:
 def evaluate_rules(db: Session) -> int:
     fired = 0
     for rule in db.execute(select(AlertRule).where(AlertRule.enabled.is_(True))).scalars():
+        if rule.llm_route:
+            value, samples = llm_metric(db, rule.llm_route, rule.metric, rule.window_s)
+            key = f"rule:{rule.id}:llm:{rule.llm_route}"
+            if value is None or samples < rule.min_samples:
+                continue
+            if _cmp(float(value), rule.op, rule.threshold):
+                if raise_alert(db, project_id=rule.project_id, dedup_key=key, severity=rule.severity,
+                               title=f"{rule.name}: route {rule.llm_route} {rule.metric}={value:.4g} {rule.op} {rule.threshold:g}",
+                               message=f"{LLM_METRICS.get(rule.metric, rule.metric)} over the last {rule.window_s}s is "
+                                       f"{value:.4g} ({samples} samples), breaching {rule.op} {rule.threshold:g}.",
+                               value=float(value), rule=rule, cooldown_s=rule.cooldown_s):
+                    fired += 1
+            else:
+                resolve_alerts(db, key)
+            continue
         deps = ([db.get(Deployment, rule.deployment_id)] if rule.deployment_id else
                 list(db.execute(select(Deployment).where(Deployment.project_id == rule.project_id,
                                                          Deployment.status.in_(["running", "degraded"]))).scalars()))

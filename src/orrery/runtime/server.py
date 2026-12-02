@@ -183,26 +183,44 @@ def create_app(model_dir: str, deployment: str = "local", model_version: str = "
             req_count.labels("422").inc()
             return _err(422, "contract_violation", "`messages` must be a non-empty list of {role, content}")
         rid = body.get("request_id") or f"chatcmpl-{os.urandom(8).hex()}"
+        if body.get("stream"):
+            llm, err = _llm_or_error()
+            if err:
+                return err
+            from fastapi.responses import StreamingResponse
+
+            stop = body.get("stop")
+            stop = [stop] if isinstance(stop, str) else (stop or None)
+            max_tokens = body.get("max_completion_tokens") or body.get("max_tokens")
+            created = int(time.time())
+
+            def events():  # sync generator → runs in the threadpool, token by token
+                import json as _json
+
+                base = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": deployment}
+                first = True
+                for item in llm.chat_stream(msgs, max_tokens=int(max_tokens) if max_tokens else None,
+                                            temperature=body.get("temperature"), top_p=body.get("top_p"), stop=stop):
+                    if isinstance(item, str):
+                        delta = {"role": "assistant", "content": item} if first else {"content": item}
+                        first = False
+                        yield "data: " + _json.dumps({**base, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]}) + "\n\n"
+                    else:
+                        usage = {"prompt_tokens": item["prompt_tokens"], "completion_tokens": item["completion_tokens"],
+                                 "total_tokens": item["prompt_tokens"] + item["completion_tokens"]}
+                        yield "data: " + _json.dumps({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": item["finish_reason"]}],
+                                                      "usage": usage}) + "\n\n"
+                yield "data: [DONE]\n\n"
+                latency.observe(time.perf_counter() - t0)
+                req_count.labels("200").inc()
+
+            return StreamingResponse(events(), media_type="text/event-stream")
         res, err = await _complete(msgs, body, rid)
         if err:
             return err
         latency.observe(time.perf_counter() - t0)
         req_count.labels("200").inc()
         created = int(time.time())
-        if body.get("stream"):
-            from fastapi.responses import StreamingResponse
-
-            def events():
-                import json as _json
-
-                base = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": deployment}
-                yield "data: " + _json.dumps({**base, "choices": [{"index": 0, "delta": {"role": "assistant", "content": res["text"]},
-                                                                    "finish_reason": None}]}) + "\n\n"
-                yield "data: " + _json.dumps({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": res["finish_reason"]}],
-                                              "usage": _usage(res)}) + "\n\n"
-                yield "data: [DONE]\n\n"
-
-            return StreamingResponse(events(), media_type="text/event-stream")
         return {"id": rid, "object": "chat.completion", "created": created, "model": deployment,
                 "model_version": model_version,
                 "choices": [{"index": 0, "message": {"role": "assistant", "content": res["text"]},

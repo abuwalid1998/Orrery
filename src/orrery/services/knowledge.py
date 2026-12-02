@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
 
@@ -106,6 +107,8 @@ def _secret(db: Session, ref: str | None, project_id: str | None) -> str | None:
 
 
 def embedder_for(db: Session, kb_project: str, cfg: dict[str, Any]):
+    """Read what the embedder needs from the database; returns a factory to call *after* the transaction ends
+    (loading embedding libraries/models can take seconds and must not hold the write lock)."""
     fn = None
     if cfg.get("provider") == "connection":
         from ..llm_gateway import GatewayError, _openai_style
@@ -125,11 +128,13 @@ def embedder_for(db: Session, kb_project: str, cfg: dict[str, Any]):
             except GatewayError as e:
                 raise KnowledgeError(f"embeddings via '{snapshot.name}' failed: {e.message}") from e
             return [d["embedding"] for d in sorted(data.get("data", []), key=lambda d: d.get("index", 0))]
-    try:
-        return make_embedder(cfg, fn)
-    except ImportError as e:
-        raise KnowledgeError(f"embedding provider '{cfg.get('provider')}' needs extra libraries: pip install "
-                             f"\"orrery[llm]\" ({e})") from e
+    def factory():
+        try:
+            return make_embedder(cfg, fn)
+        except ImportError as e:
+            raise KnowledgeError(f"embedding provider '{cfg.get('provider')}' needs extra libraries: pip install "
+                                 f"\"orrery[llm]\" ({e})") from e
+    return factory
 
 
 # ------------------------------------------------------------------------------------------ documents
@@ -257,12 +262,13 @@ def build(vid: str) -> None:
         cfg = v.config
         docs = [(d.id, d.name, d.uri, d.meta or {}) for d in
                 db.execute(select(KBDocument).where(KBDocument.id.in_(v.document_ids))).scalars()]
-        embedder = embedder_for(db, kb.project_id, cfg["embedding"])
+        make_emb = embedder_for(db, kb.project_id, cfg["embedding"])
         store_secret = _secret(db, cfg["store"].get("secret_ref"), kb.project_id)
         kb_id, project_id, version = kb.id, kb.project_id, v.version
     _log(vid, f"building v{version}: {len(docs)} documents · embedding={cfg['embedding'].get('provider')}"
               f"{':' + str(cfg['embedding'].get('model') or cfg['embedding'].get('connection') or '') if cfg['embedding'].get('provider') != 'builtin' else ''}"
               f" · chunking={cfg['chunking']['strategy']}/{cfg['chunking']['chunk_size']} · store={cfg['store']['type']}")
+    embedder = make_emb()
     from ..llm_gateway import redact
 
     rows: list[dict[str, Any]] = []
@@ -288,6 +294,20 @@ def build(vid: str) -> None:
             _log(vid, f"  ✕ {name}: {e}")
         if i % 10 == 0 or i == len(docs) - 1:
             _progress(vid, stage="extract", done=i + 1, total=len(docs))
+    from ..rag.injection import scan
+
+    quarantined: list[dict[str, Any]] = []
+    for r in rows:
+        v = scan(r["text"])
+        if v.flagged:
+            r["injection"] = v.findings
+            quarantined.append({"doc_name": r["doc_name"], "chunk_id": r["chunk_id"], "score": v.score, "findings": v.findings,
+                                "excerpt": r["text"][:200]})
+    if cfg["chunking"].get("quarantine_injection") and quarantined:
+        rows = [r for r in rows if "injection" not in r]
+        _log(vid, f"quarantined {len(quarantined)} chunk(s) that look like prompt injection")
+    for r in rows:
+        r.pop("injection", None)
     chunks = pd.DataFrame(rows, columns=["chunk_id", "doc_id", "doc_name", "chunk_index", "text", "section", "page",
                                          "chars", "meta"])
     _log(vid, f"extracted {sum(1 for r in doc_results.values() if r['status'] == 'indexed')}/{len(docs)} documents → "
@@ -319,6 +339,8 @@ def build(vid: str) -> None:
     _log(vid, f"published {published} vectors to {cfg['store']['type']}")
     _progress(vid, stage="validate")
     stats = _stats(chunks, vectors, doc_results, cfg)
+    stats["injection"] = {"flagged": len(quarantined), "quarantined": bool(cfg["chunking"].get("quarantine_injection")),
+                          "chunks": quarantined[:50]}
     stats |= {"chunks_uri": chunks_uri, "vectors_uri": vectors_uri, "store_count": vs.count(key) if len(chunks) else 0,
               "duration_s": round(time.time() - t0, 2)}
     validation = validate(cfg, chunks, vectors, stats, lambda q, k: _search_index(key, cfg, vs, embedder, q, k, "hybrid"))
@@ -414,6 +436,18 @@ def validate(cfg: dict, chunks: pd.DataFrame, vectors: np.ndarray, stats: dict, 
             checks.append(_check("truncation", "embedding truncation", "warn",
                                  f"many chunks exceed the embedding model's ~{max_chars} character window and will be truncated",
                                  "lower chunking.chunk_size"))
+        inj = stats.get("injection") or {}
+        if inj.get("flagged"):
+            docs_ = sorted({c["doc_name"] for c in inj.get("chunks", [])})
+            checks.append(_check("prompt_injection", "prompt injection", "pass" if inj.get("quarantined") else "warn",
+                                 f"{inj['flagged']} chunk(s) contain text that tries to instruct the model "
+                                 f"({', '.join(docs_[:4])}{'…' if len(docs_) > 4 else ''})"
+                                 + (" — quarantined, not indexed" if inj.get("quarantined") else ""),
+                                 None if inj.get("quarantined") else "review these documents; enable chunking.quarantine_injection to "
+                                 "keep such passages out of the index (RAG routes also strip them at answer time by default)",
+                                 chunks=inj.get("chunks", [])[:10]))
+        else:
+            checks.append(_check("prompt_injection", "prompt injection", "pass", "no passages look like instructions to the model"))
         pii = int(sum(1 for t in chunks["text"] if any(p.search(t) for p in PII.values())))
         checks.append(_check("pii", "personal data", "warn" if pii else "pass",
                              f"{pii} chunk(s) contain e-mails, phone, card or IBAN numbers" if pii else "no personal data patterns found",
@@ -568,9 +602,10 @@ def search(db: Session, kb: KnowledgeBase, query: str, *, top_k: int = 5, mode: 
         raise KnowledgeError("query is empty")
     v = resolve_version(db, kb, version)
     cfg = v.config
-    embedder = embedder_for(db, kb.project_id, cfg["embedding"])
+    make_emb = embedder_for(db, kb.project_id, cfg["embedding"])
     secret = _secret(db, cfg["store"].get("secret_ref"), kb.project_id)
     db.commit()  # no transaction held across vector-store / embedding calls
+    embedder = make_emb()
     vs = make_store(cfg["store"], secret, load_index_by_key)
     t0 = time.perf_counter()
     try:
@@ -603,13 +638,24 @@ def format_context(hits: list[dict[str, Any]], max_chars: int) -> str:
     return "\n\n".join(parts)
 
 
-def rag_call(db: Session, conn: LLMConnection, msgs: list[dict[str, Any]], body: dict[str, Any]) -> dict[str, Any]:
-    """Retrieve, ground and answer through another gateway route. Returns an OpenAI chat.completion + citations."""
-    from ..llm_gateway import GatewayError, _call, _cost, apply_guardrails, resolve_target
+@dataclass
+class RagPlan:
+    target: LLMConnection
+    grounded: list[dict[str, Any]]
+    hits: list[dict[str, Any]]
+    retrieval: dict[str, Any]
+    context: str
+    body: dict[str, Any]
+
+
+def rag_prepare(db: Session, conn: LLMConnection, msgs: list[dict[str, Any]], body: dict[str, Any]) -> RagPlan:
+    """Retrieve, screen passages for prompt injection, and build the grounded prompt."""
+    from ..llm_gateway import GatewayError, apply_guardrails, content_text, resolve_target
+    from ..rag.injection import SPOTLIGHT, scan
 
     d = conn.defaults or {}
     kb = kb_for_route(db, conn)
-    question = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
+    question = next((content_text(m.get("content")) for m in reversed(msgs) if m["role"] == "user"), "")
     if not question:
         raise GatewayError(400, "invalid_request", "a user message is required")
     llm_name = d.get("llm")
@@ -624,27 +670,81 @@ def rag_call(db: Session, conn: LLMConnection, msgs: list[dict[str, Any]], body:
         raise GatewayError(503, "knowledge_unavailable", str(e)) from e
     retrieval_ms = (time.perf_counter() - t0) * 1000
     hits = res["results"]
+    policy = d.get("injection", "strip")  # strip | flag | off
+    flagged: list[dict[str, Any]] = []
+    if policy != "off":
+        for h in hits:
+            v = scan(h["text"])
+            if v.flagged:
+                flagged.append({"doc_name": h["doc_name"], "chunk_id": h["chunk_id"], "score": v.score, "findings": v.findings})
+                h["injection"] = v.findings
+        if policy == "strip" and flagged:
+            hits = [h for h in hits if "injection" not in h]
     context = format_context(hits, int(d.get("max_context_chars", 12000))) if hits else "(no relevant sources were found)"
-    system = (d.get("prompt") or RAG_SYSTEM) + "\n\nSources:\n" + context
+    system = (d.get("prompt") or RAG_SYSTEM) + " " + SPOTLIGHT + "\n\nSources:\n" + context
     history = [m for m in msgs if m["role"] != "system"]
-    own_system = [m for m in msgs if m["role"] == "system"]
-    grounded = [{"role": "system", "content": "\n\n".join([*(m["content"] for m in own_system), system])}, *history]
+    own_system = [content_text(m.get("content")) for m in msgs if m["role"] == "system"]
+    grounded = [{"role": "system", "content": "\n\n".join([*own_system, system])}, *history]
     # the RAG route's PII redaction also covers retrieved passages, not only the user's question
     g = {**(target.guardrails or {})}
     if (conn.guardrails or {}).get("redact_pii"):
         g["redact_pii"] = True
     g.pop("max_input_chars", None)  # sources are bounded by max_context_chars instead
+    g.pop("detect_injection", None)  # the user's question was screened by the RAG route itself
     grounded, context_redactions = apply_guardrails(grounded, g)
-    data = _call(db, target, grounded, {k: v for k, v in body.items() if k not in ("model", "messages")})
-    answer = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    retrieval = {"knowledge_base": kb.name, "version": res["version"], "mode": res["mode"],
+                 "latency_ms": round(retrieval_ms, 2), "llm": target.name, "context_redactions": context_redactions,
+                 "injection": {"policy": policy, "flagged": len(flagged), "stripped": len(flagged) if policy == "strip" else 0,
+                               "passages": flagged}}
+    return RagPlan(target, grounded, hits, retrieval, "\n".join(h["text"] for h in hits),
+                   {k: v for k, v in body.items() if k not in ("model", "messages")})
+
+
+def rag_finish(plan: RagPlan, answer: str) -> dict[str, Any]:
     cited = {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
-    data["citations"] = [{"n": i, "cited": i in cited, "doc_id": h["doc_id"], "doc_name": h["doc_name"],
-                          "section": h.get("section"), "page": h.get("page"), "chunk_id": h["chunk_id"],
-                          "score": h["score"], "snippet": h["text"][:300]} for i, h in enumerate(hits, start=1)]
-    data["retrieval"] = {"knowledge_base": kb.name, "version": res["version"], "mode": res["mode"],
-                         "latency_ms": round(retrieval_ms, 2), "llm": target.name, "context_redactions": context_redactions}
-    data["_cost"] = _cost(target, data.get("usage") or {})
+    citations = [{"n": i, "cited": i in cited, "doc_id": h["doc_id"], "doc_name": h["doc_name"],
+                  "section": h.get("section"), "page": h.get("page"), "chunk_id": h["chunk_id"],
+                  "score": h["score"], "snippet": h["text"][:300], **({"injection": h["injection"]} if h.get("injection") else {})}
+                 for i, h in enumerate(plan.hits, start=1)]
+    said_unknown = bool(NO_ANSWER.search(answer))
+    f = faithfulness(answer, plan.context) if plan.hits and not said_unknown else None
+    quality = {"sources": len(plan.hits), "cited": bool(cited), "said_unknown": said_unknown,
+               "injection_flagged": plan.retrieval["injection"]["flagged"]}
+    if f is not None:
+        quality["faithfulness"] = round(f, 3)
+    return {"citations": citations, "retrieval": plan.retrieval, "quality": quality}
+
+
+def rag_call(db: Session, conn: LLMConnection, msgs: list[dict[str, Any]], body: dict[str, Any]) -> dict[str, Any]:
+    """Retrieve, ground and answer through another gateway route. Returns an OpenAI chat.completion + citations."""
+    from ..llm_gateway import _call, _cost, content_text
+
+    plan = rag_prepare(db, conn, msgs, body)
+    data = _call(db, plan.target, plan.grounded, plan.body)
+    answer = content_text(((data.get("choices") or [{}])[0].get("message") or {}).get("content"))
+    data.update(rag_finish(plan, answer))
+    data["_cost"] = _cost(plan.target, data.get("usage") or {})
     return data
+
+
+def rag_stream(db: Session, conn: LLMConnection, msgs: list[dict[str, Any]], body: dict[str, Any]):
+    """Streaming variant: chunks from the answering route, then citations/retrieval/quality in a final chunk."""
+    from ..llm_gateway import _cost, _estimate_tokens, stream_target
+
+    plan = rag_prepare(db, conn, msgs, body)
+    parts: list[str] = []
+    usage: dict[str, Any] = {}
+    for chunk in stream_target(db, plan.target, plan.grounded, plan.body):
+        usage = chunk.get("usage") or usage
+        for ch in chunk.get("choices") or []:
+            if (ch.get("delta") or {}).get("content"):
+                parts.append(ch["delta"]["content"])
+        yield chunk
+    answer = "".join(parts)
+    if not usage:
+        usage = {"prompt_tokens": _estimate_tokens(" ".join(str(m.get("content")) for m in plan.grounded)),
+                 "completion_tokens": _estimate_tokens(answer)}
+    yield {"choices": [], "orrery": {**rag_finish(plan, answer), "_cost": _cost(plan.target, usage)}}
 
 
 # ------------------------------------------------------------------------------------------ evaluation

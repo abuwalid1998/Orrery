@@ -162,6 +162,40 @@ class Client:
         return self._wait(lambda: self._json("GET", f"/api/v1/kb-evaluations/{ev['id']}"),
                           lambda x: x["status"] in ("passed", "failed", "error"), timeout, 1.0)
 
+    def chat_stream(self, model: str, prompt: str | list[dict[str, Any]], **params: Any):
+        """Stream an answer token by token: yields text pieces; the final item is the Orrery summary dict
+        (request_id, usage, citations for RAG routes…)."""
+        messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else list(prompt)
+        with self.http.stream("POST", "/llm/v1/chat/completions", headers=self._headers(),
+                              json={"model": model, "messages": messages, "stream": True, **params}) as r:
+            if r.status_code >= 400:
+                r.read()
+                e = r.json().get("error", {})
+                raise OrreryError(r.status_code, e.get("code", "error"), e.get("message", ""))
+            for line in r.iter_lines():
+                if not line.startswith("data:") or line.strip() == "data: [DONE]":
+                    continue
+                ev = json.loads(line[5:])
+                if "error" in ev:
+                    raise OrreryError(502, ev["error"].get("code", "stream_error"), ev["error"].get("message", ""))
+                if ev.get("orrery"):
+                    yield {**ev["orrery"], "usage": ev.get("usage")}
+                for ch in ev.get("choices") or []:
+                    piece = (ch.get("delta") or {}).get("content")
+                    if piece:
+                        yield piece
+
+    def llm_feedback(self, request_id: str, rating: str | int, comment: str | None = None) -> dict[str, Any]:
+        """Record an end user's rating ('up' / 'down' or 1-5) for an answer."""
+        return self._json("POST", "/llm/v1/feedback", json={"request_id": request_id, "rating": rating, "comment": comment})
+
+    def add_knowledge_source(self, kb_id: str, type: str, name: str, config: dict[str, Any], **kw: Any) -> dict[str, Any]:  # noqa: A002
+        return self._json("POST", f"/api/v1/knowledge-bases/{kb_id}/sources", json={"type": type, "name": name,
+                                                                                    "config": config, **kw})
+
+    def refresh_knowledge_base(self, kb_id: str, build: bool = True) -> dict[str, Any]:
+        return self._json("POST", f"/api/v1/knowledge-bases/{kb_id}/refresh", json={"build": build})
+
     def create_llm_connection(self, name: str, provider: str, model: str, **kw: Any) -> dict[str, Any]:
         return self._json("POST", "/api/v1/llm/connections", json={"name": name, "provider": provider, "model": model, **kw})
 

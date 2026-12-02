@@ -204,7 +204,20 @@ def usage(project_id: str | None = None, window_s: int = Query(86400, ge=60, le=
     for r in rows:
         a = per.setdefault(r.connection_name, {"connection": r.connection_name, "requests": 0, "errors": 0,
                                                "prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0,
-                                               "fallbacks": 0, "redactions": 0, "_lat": []})
+                                               "fallbacks": 0, "redactions": 0, "thumbs_up": 0, "thumbs_down": 0,
+                                               "streamed": 0, "_lat": [], "_ttft": [], "_faith": [], "_unknown": 0,
+                                               "_rag": 0, "_inj": 0})
+        if r.feedback_score is not None:
+            a["thumbs_up" if r.feedback_score > 0 else "thumbs_down"] += int(r.feedback_score != 0)
+        a["streamed"] += int(bool(r.streamed))
+        if r.ttft_ms is not None:
+            a["_ttft"].append(r.ttft_ms)
+        if r.quality:
+            a["_rag"] += 1
+            a["_unknown"] += int(bool(r.quality.get("said_unknown")))
+            a["_inj"] += int(bool(r.quality.get("injection_flagged")))
+            if r.quality.get("faithfulness") is not None:
+                a["_faith"].append(r.quality["faithfulness"])
         a["requests"] += 1
         a["errors"] += int(r.status >= 400)
         a["prompt_tokens"] += r.prompt_tokens
@@ -216,12 +229,26 @@ def usage(project_id: str | None = None, window_s: int = Query(86400, ge=60, le=
             a["_lat"].append(r.latency_ms)
     out = []
     for a in per.values():
-        lat = a.pop("_lat")
+        lat, ttft, faith = a.pop("_lat"), a.pop("_ttft"), a.pop("_faith")
+        rag, unknown, inj = a.pop("_rag"), a.pop("_unknown"), a.pop("_inj")
+        rated = a["thumbs_up"] + a["thumbs_down"]
         out.append({**a, "cost_usd": round(a["cost_usd"], 6), "p50_ms": _pct(lat, 0.5), "p95_ms": _pct(lat, 0.95),
-                    "error_rate": round(a["errors"] / a["requests"], 4) if a["requests"] else 0.0})
+                    "ttft_p50_ms": _pct(ttft, 0.5),
+                    "error_rate": round(a["errors"] / a["requests"], 4) if a["requests"] else 0.0,
+                    "satisfaction": round(a["thumbs_up"] / rated, 4) if rated else None,
+                    "faithfulness": round(sum(faith) / len(faith), 4) if faith else None,
+                    "unknown_rate": round(unknown / rag, 4) if rag else None,
+                    "injection_rate": round(inj / rag, 4) if rag else None})
     totals = {k: sum(a[k] for a in out) for k in ("requests", "errors", "prompt_tokens", "completion_tokens", "cost_usd")}
     totals["cost_usd"] = round(totals["cost_usd"], 6)
     return {"window_s": window_s, "totals": totals, "connections": sorted(out, key=lambda a: -a["requests"])}
+
+
+@router.get("/llm/alert-metrics")
+def alert_metrics(actor=Depends(current_actor)):
+    from ..services.monitoring import LLM_METRICS
+
+    return [{"name": k, "description": v} for k, v in LLM_METRICS.items()]
 
 
 @router.get("/llm/requests")
